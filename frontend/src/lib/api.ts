@@ -310,40 +310,17 @@ export async function deleteMedia(kind: MediaKind, id: number): Promise<void> {
   }
 }
 
-/** Backend caps from internal/upload/http.go. Keep in sync. */
-export const UPLOAD_MAX_FILES = 32;
-// Per-file limits mirroring the server defaults (-max-image-upload-mb and
-// -max-video-upload-mb). The server answers 413 with the applicable limit
-// when its configured limits are lower.
-export const UPLOAD_MAX_IMAGE_BYTES = 64 * 1024 * 1024;
-export const UPLOAD_MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
-
-const VIDEO_EXTENSIONS = [".mp4", ".mov", ".webm", ".mkv"];
-
-/** The default per-file limit for a File. Browsers report an empty type for
- *  some video containers (notably .mkv), so fall back to the extension. */
-export function uploadLimitFor(file: { type?: string; name?: string }): { mediaType: "image" | "video"; limitBytes: number } {
-  const type = file.type || "";
-  const name = (file.name || "").toLowerCase();
-  const isVideo = type.startsWith("video/") || (type === "" && VIDEO_EXTENSIONS.some((ext) => name.endsWith(ext)));
-  if (isVideo) {
-    return { mediaType: "video", limitBytes: UPLOAD_MAX_VIDEO_BYTES };
-  }
-  return { mediaType: "image", limitBytes: UPLOAD_MAX_IMAGE_BYTES };
-}
-
-export const UPLOAD_ACCEPT =
-  "image/png,image/jpeg,image/webp,image/avif,video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.webm,.mkv";
-
 export interface UploadOptions {
   signal?: AbortSignal;
 }
 
 /**
- * POST one multipart batch to /api/upload (field name "file"). The backend
- * returns the same JSON envelope for 200/201/207 success and for 400 when
- * every file failed; in either case we surface the per-file results so the
- * UI can render row-level states. Network/auth errors throw ApiError.
+ * POST one multipart batch to /api/upload (field name "file"). Callers split
+ * large selections with `planUploadBatches`; the backend also caps one request
+ * (internal/upload/http.go). The backend returns the same JSON envelope for
+ * 200/201/207 success and for 400 when every file failed; in either case we
+ * surface the per-file results so the UI can render row-level states.
+ * Network/auth errors throw ApiError.
  */
 export async function uploadFiles(
   files: File[],
