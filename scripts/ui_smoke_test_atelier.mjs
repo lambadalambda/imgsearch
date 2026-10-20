@@ -24,8 +24,9 @@
 import { validateAtelierBuild } from "./validate_atelier_build.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, dirname, extname, sep } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -702,16 +703,29 @@ const server = createServer(async (req, res) => {
       // `name="file"; filename="..."` headers is enough for the smoke test
       // to know what filenames the client sent.
       const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
+      try {
+        for await (const chunk of req) chunks.push(chunk);
+      } catch {
+        // The dialog can cancel an upload mid-flight; that is a valid test flow.
+        return;
+      }
       const body = Buffer.concat(chunks).toString("binary");
       const filenames = Array.from(
         body.matchAll(/name="file";\s*filename="([^"]*)"/g),
         (m) => m[1] || "unknown",
       );
+      // A `slow-` file holds the request open so the smoke test can cancel it.
+      if (filenames.some((name) => name.startsWith("slow-"))) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (res.destroyed || req.destroyed) return;
+      }
       uploadRequests.push({ filenames });
       const uploads = filenames.map((name, i) => {
-        // Mark the second file as duplicate so the row-state mapping is
-        // exercised; the rest are reported as "created".
+        // A `fail-` file reports a per-file failure, the second file is a
+        // duplicate (row-state mapping), the rest are "created".
+        if (name.startsWith("fail-")) {
+          return { filename: name, media_type: "image", error: "upload failed" };
+        }
         const duplicate = i === 1;
         return {
           filename: name,
@@ -722,11 +736,12 @@ const server = createServer(async (req, res) => {
         };
       });
       const duplicates = uploads.filter((u) => u.duplicate).length;
+      const failed = uploads.filter((u) => u.error).length;
       jsonResponse(res, uploads.length === 1 ? 201 : 207, {
         uploads,
-        created: uploads.length - duplicates,
+        created: uploads.length - duplicates - failed,
         duplicates,
-        failed: 0,
+        failed,
       });
       return;
     }
@@ -2304,6 +2319,195 @@ async function smokeChecks(browser) {
 
   await page.locator("[data-upload-close]").click();
   await page.locator("[data-upload-modal]").waitFor({ state: "hidden", timeout: 5000 });
+
+  // 7c. A selection larger than one request goes out as sequential batches
+  //     (meta/issues/upload-arbitrary-batches-and-folders.md): no 32-file
+  //     ceiling, and every row still ends in a terminal state.
+  const pngBuffer = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    "base64",
+  );
+  const batchRequestsBefore = uploadRequests.length;
+  await page.locator('[data-upload-trigger]').first().click();
+  await page.locator("[data-upload-modal]").waitFor({ state: "visible", timeout: 5000 });
+  await page.locator("[data-upload-input]").setInputFiles(
+    Array.from({ length: 34 }, (_, i) => ({
+      name: `batch-${String(i).padStart(2, "0")}.png`,
+      mimeType: "image/png",
+      buffer: pngBuffer,
+    })),
+  );
+  await page.waitForFunction(
+    () => document.querySelectorAll("[data-upload-row]").length === 34,
+    {},
+    { timeout: 10000 },
+  );
+  const oversizeNotice = await page.locator("[data-upload-error]").count();
+  if (oversizeNotice !== 0) {
+    throw new Error("expected a 34-file selection to be accepted without a size warning");
+  }
+  await page.locator("[data-upload-submit]").click();
+  await page.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll("[data-upload-row]")).every((row) => {
+        const s = row.getAttribute("data-upload-state");
+        return s === "created" || s === "duplicate" || s === "failed";
+      }),
+    {},
+    { timeout: 20000 },
+  );
+  const batchRequestSizes = uploadRequests.slice(batchRequestsBefore).map((r) => r.filenames.length);
+  if (JSON.stringify(batchRequestSizes) !== JSON.stringify([8, 8, 8, 8, 2])) {
+    throw new Error(`expected sequential batches [8,8,8,8,2], got ${JSON.stringify(batchRequestSizes)}`);
+  }
+  const batchSummary = (await page.locator("[data-upload-summary]").textContent()) || "";
+  if (!/29 queued/.test(batchSummary) || !/5 already existed/.test(batchSummary) || !/0 failed/.test(batchSummary)) {
+    throw new Error(`unexpected multi-request upload summary: ${JSON.stringify(batchSummary)}`);
+  }
+  const batchProgress = (await page.locator("[data-upload-progress]").textContent()) || "";
+  if (!/34 files selected/.test(batchProgress)) {
+    throw new Error(`expected the footer to report all 34 queued files, got ${JSON.stringify(batchProgress)}`);
+  }
+  await page.locator("[data-upload-close]").click();
+  await page.locator("[data-upload-modal]").waitFor({ state: "hidden", timeout: 5000 });
+
+  // 7d. Picking a folder enqueues its supported media with relative paths and
+  //     sends only base names to the API.
+  const folderRoot = await mkdtemp(join(tmpdir(), "imgsearch-upload-"));
+  try {
+    await mkdir(join(folderRoot, "trip", "day1"), { recursive: true });
+    await mkdir(join(folderRoot, "trip", "day2"), { recursive: true });
+    await writeFile(join(folderRoot, "trip", "day1", "alpha.png"), pngBuffer);
+    await writeFile(join(folderRoot, "trip", "day2", "beta.png"), pngBuffer);
+    await writeFile(join(folderRoot, "trip", "notes.txt"), "not media");
+
+    const folderRequestsBefore = uploadRequests.length;
+    await page.locator('[data-upload-trigger]').first().click();
+    await page.locator("[data-upload-modal]").waitFor({ state: "visible", timeout: 5000 });
+    await page.locator("[data-upload-folder-input]").setInputFiles(join(folderRoot, "trip"));
+    await page.waitForFunction(
+      () => document.querySelectorAll("[data-upload-row]").length === 2,
+      {},
+      { timeout: 10000 },
+    );
+    const folderPaths = await page
+      .locator("[data-upload-row]")
+      .evaluateAll((rows) => rows.map((row) => (row.querySelector("p")?.textContent || "").trim()));
+    if (JSON.stringify(folderPaths) !== JSON.stringify(["trip/day1/alpha.png", "trip/day2/beta.png"])) {
+      throw new Error(`expected folder-relative row paths, got ${JSON.stringify(folderPaths)}`);
+    }
+    const folderNotice = (await page.locator("[data-upload-notice]").textContent()) || "";
+    if (!/1 unsupported file was skipped/.test(folderNotice)) {
+      throw new Error(`expected unsupported folder files to be reported, got ${JSON.stringify(folderNotice)}`);
+    }
+    await page.locator("[data-upload-submit]").click();
+    await page.waitForFunction(
+      () =>
+        Array.from(document.querySelectorAll("[data-upload-row]")).every((row) => {
+          const s = row.getAttribute("data-upload-state");
+          return s === "created" || s === "duplicate" || s === "failed";
+        }),
+      {},
+      { timeout: 10000 },
+    );
+    const folderRequests = uploadRequests.slice(folderRequestsBefore);
+    if (folderRequests.length !== 1) {
+      throw new Error(`expected one folder upload request, got ${folderRequests.length}`);
+    }
+    if (JSON.stringify(folderRequests[0].filenames) !== JSON.stringify(["alpha.png", "beta.png"])) {
+      throw new Error(
+        `expected base names for folder uploads, got ${JSON.stringify(folderRequests[0].filenames)}`,
+      );
+    }
+    await page.locator("[data-upload-close]").click();
+    await page.locator("[data-upload-modal]").waitFor({ state: "hidden", timeout: 5000 });
+  } finally {
+    await rm(folderRoot, { recursive: true, force: true });
+  }
+
+  // 7e. Re-selecting a file whose row failed queues it again instead of
+  //     reporting it as already present, and 7f cancels a run in flight.
+  const retryRoot = await mkdtemp(join(tmpdir(), "imgsearch-upload-retry-"));
+  try {
+    const failingFile = join(retryRoot, "fail-1.png");
+    await writeFile(failingFile, pngBuffer);
+    await page.locator('[data-upload-trigger]').first().click();
+    await page.locator("[data-upload-modal]").waitFor({ state: "visible", timeout: 5000 });
+    await page.locator("[data-upload-input]").setInputFiles(failingFile);
+    await page.waitForFunction(
+      () => document.querySelectorAll("[data-upload-row]").length === 1,
+      {},
+      { timeout: 5000 },
+    );
+    await page.locator("[data-upload-submit]").click();
+    await page.waitForFunction(
+      () => document.querySelector("[data-upload-row]")?.getAttribute("data-upload-state") === "failed",
+      {},
+      { timeout: 10000 },
+    );
+    // Same file again: same path, size and mtime, so the failed row is revived.
+    await page.locator("[data-upload-input]").setInputFiles(failingFile);
+    await page.waitForFunction(
+      () => document.querySelector("[data-upload-row]")?.getAttribute("data-upload-state") === "pending",
+      {},
+      { timeout: 5000 },
+    );
+    const retryNotice = (await page.locator("[data-upload-notice]").textContent()) || "";
+    if (!/ready to retry/.test(retryNotice)) {
+      throw new Error(`expected a failed row to be queued again, got ${JSON.stringify(retryNotice)}`);
+    }
+
+    // 7f. Cancelling mid-upload closes the dialog and drops the run.
+    const slowFile = join(retryRoot, "slow-1.png");
+    await writeFile(slowFile, pngBuffer);
+    await page.locator("[data-upload-cancel]").click();
+    await page.locator("[data-upload-modal]").waitFor({ state: "hidden", timeout: 5000 });
+    await page.locator('[data-upload-trigger]').first().click();
+    await page.locator("[data-upload-modal]").waitFor({ state: "visible", timeout: 5000 });
+    await page.locator("[data-upload-input]").setInputFiles(slowFile);
+    await page.waitForFunction(
+      () => document.querySelectorAll("[data-upload-row]").length === 1,
+      {},
+      { timeout: 5000 },
+    );
+    const uploadsBeforeCancel = uploadRequests.length;
+    await page.locator("[data-upload-submit]").click();
+    await page.waitForFunction(
+      () => document.querySelector("[data-upload-row]")?.getAttribute("data-upload-state") === "uploading",
+      {},
+      { timeout: 5000 },
+    );
+    await page.locator("[data-upload-close]").click();
+    await page.locator("[data-upload-modal]").waitFor({ state: "hidden", timeout: 5000 });
+    await page.locator('[data-upload-trigger]').first().click();
+    await page.locator("[data-upload-modal]").waitFor({ state: "visible", timeout: 5000 });
+    const rowsAfterCancel = await page.locator("[data-upload-row]").count();
+    if (rowsAfterCancel !== 0) {
+      throw new Error(`expected a cancelled run to leave an empty queue, got ${rowsAfterCancel} rows`);
+    }
+    // The dialog must be usable again (the run reset itself) and the cancelled
+    // request must never have completed. The picker is disabled only while a
+    // run is in flight, and the folder trigger is hidden then too.
+    if (await page.locator("[data-upload-dropzone]").first().isDisabled()) {
+      throw new Error("expected the dropzone to be enabled after cancelling");
+    }
+    if ((await page.locator("[data-upload-folder-trigger]").count()) === 0) {
+      throw new Error("expected the folder trigger back after cancelling");
+    }
+    if ((await page.locator("[data-upload-summary]").count()) !== 0) {
+      throw new Error("expected a cancelled run to report no summary");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1800));
+    if (uploadRequests.length !== uploadsBeforeCancel) {
+      throw new Error(
+        `expected the cancelled request never to reach the API, got ${uploadRequests.length - uploadsBeforeCancel} extra request(s)`,
+      );
+    }
+    await page.locator("[data-upload-close]").click();
+    await page.locator("[data-upload-modal]").waitFor({ state: "hidden", timeout: 5000 });
+  } finally {
+    await rm(retryRoot, { recursive: true, force: true });
+  }
 
   // 8. Rail "Library" returns to library mode and clears query.
   await page.locator('button[data-rail-item="library"]').click();
