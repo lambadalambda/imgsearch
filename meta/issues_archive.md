@@ -164,3 +164,4 @@
 - [x] [Build libvips with EXIF support in CI and Linux releases](issues/build-libvips-with-exif-in-ci-and-releases.md)
 - [x] [Filter Upload drop files client-side](issues/063-filter-upload-drop-files-client-side.md)
 - [x] [Allow arbitrary batch sizes and folder uploads in the Upload modal](issues/upload-arbitrary-batches-and-folders.md)
+- [x] [Deploy folder/batch uploads to the home instance](issues/deploy-folder-batch-uploads.md)
