@@ -162,3 +162,5 @@
 - [x] [Evaluate WeMM-Embedding-2B as the native embedder](issues/evaluate-wemm-embedding-2b.md)
 - [x] [Make WeMM-Embedding-2B Q4_K_M the default embedding model](issues/make-wemm-default-embedding-model.md)
 - [x] [Build libvips with EXIF support in CI and Linux releases](issues/build-libvips-with-exif-in-ci-and-releases.md)
+- [x] [Filter Upload drop files client-side](issues/063-filter-upload-drop-files-client-side.md)
+- [x] [Allow arbitrary batch sizes and folder uploads in the Upload modal](issues/upload-arbitrary-batches-and-folders.md)

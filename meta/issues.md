@@ -18,8 +18,11 @@
 - [ ] [Surface Rail Feed empty and unplayable states](issues/062-surface-rail-feed-empty-unplayable-states.md)
 - [ ] [Optimize tag cloud handling](issues/066-optimize-tag-cloud-handling.md)
 - [ ] [Extract repeated native task commands from `mise.toml`](issues/049-extract-native-task-command-scripts.md)
-- [ ] [Filter Upload drop files client-side](issues/063-filter-upload-drop-files-client-side.md)
 - [ ] [Ignore Feed touch gestures from chrome controls](issues/064-ignore-feed-touch-gestures-from-chrome.md)
+
+## Upload
+
+- [ ] [Offer Retry failed in the Upload modal](issues/offer-upload-retry-failed.md)
 
 ## Review 2026-09-21
 
