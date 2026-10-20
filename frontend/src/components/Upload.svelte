@@ -6,21 +6,30 @@
     setLibrary,
     uploadOpen,
   } from "../lib/stores";
+  import { ApiError, uploadFiles } from "../lib/api";
   import {
-    ApiError,
     UPLOAD_ACCEPT,
-    UPLOAD_MAX_FILES,
+    candidateKey,
+    collectDroppedCandidates,
+    isHiddenPath,
+    isSupportedMediaFile,
+    outcomesForBatch,
+    planUploadBatches,
     uploadLimitFor,
-    uploadFiles,
-  } from "../lib/api";
+    type UploadCandidate,
+  } from "../lib/uploadQueue";
+  import { formatBytes } from "../lib/utils";
   import type { UploadEntry } from "../lib/types";
   import { focusTrap } from "../lib/focus";
   import Icon from "./Icon.svelte";
 
   type RowState = "pending" | "uploading" | "created" | "duplicate" | "failed";
 
-  interface Row {
-    file: File;
+  const NOTHING_SUPPORTED = "Nothing to upload: no supported images or videos were found.";
+
+  interface Row extends UploadCandidate {
+    /** Monotonic per-row id so keyed rendering survives removals. */
+    id: number;
     state: RowState;
     message?: string;
     entry?: UploadEntry;
@@ -30,25 +39,26 @@
   let uploading = $state(false);
   let dragOver = $state(false);
   let error = $state<string | null>(null);
+  let notice = $state<string | null>(null);
+  let progress = $state<{ done: number; total: number } | null>(null);
   let summary = $state<{ created: number; duplicates: number; failed: number } | null>(
     null,
   );
   let inputEl: HTMLInputElement | undefined = $state();
-
-  function reset(): void {
-    rows = [];
-    error = null;
-    summary = null;
-    dragOver = false;
-  }
+  let folderInputEl: HTMLInputElement | undefined = $state();
+  let nextRowId = 0;
+  let controller: AbortController | null = null;
 
   function close(): void {
-    if (uploading) return;
+    // Closing mid-run cancels it: an unbounded import must not trap the user.
+    controller?.abort();
     closeUpload();
-    // Defer reset so a brief reopen feels stable.
     rows = [];
     summary = null;
     error = null;
+    notice = null;
+    progress = null;
+    dragOver = false;
   }
 
   $effect(() => {
@@ -61,35 +71,74 @@
   });
 
   function onKey(event: KeyboardEvent): void {
-    if (event.key === "Escape" && $uploadOpen) close();
+    // Escape only closes from the keyboard when nothing is running; during a run
+    // the explicit Cancel buttons are the way out.
+    if (event.key === "Escape" && $uploadOpen && !uploading) close();
+  }
+
+  function addCandidates(incoming: UploadCandidate[], emptyMessage?: string): void {
+    if (uploading) return;
+    notice = null;
+    error = null;
+    summary = null;
+    // Unsupported and hidden files (".DS_Store", "._IMG.JPG") never enter the
+    // queue; the server still validates everything it receives.
+    const supported = incoming.filter(
+      (candidate) => isSupportedMediaFile(candidate.file) && !isHiddenPath(candidate.path),
+    );
+    const rejected = incoming.length - supported.length;
+    // Rows in flight are left alone; a re-selected failed file is queued again
+    // instead of being counted as already present.
+    const queued = new Map(
+      rows.filter((row) => row.state !== "uploading").map((row) => [candidateKey(row), row]),
+    );
+    let skipped = 0;
+    let revived = 0;
+    const merged = rows.filter((row) => row.state !== "uploading");
+    for (const candidate of supported) {
+      const key = candidateKey(candidate);
+      const existing = queued.get(key);
+      if (existing?.state === "failed") {
+        const revivedRow: Row = { ...existing, state: "pending", message: undefined };
+        merged[merged.indexOf(existing)] = revivedRow;
+        queued.set(key, revivedRow);
+        revived += 1;
+        continue;
+      }
+      if (existing) {
+        skipped += 1;
+        continue;
+      }
+      const row: Row = { ...candidate, id: nextRowId++, state: "pending" };
+      queued.set(key, row);
+      merged.push(row);
+    }
+    rows = merged;
+    const notes: string[] = [];
+    if (rejected > 0) {
+      notes.push(`${rejected} unsupported ${rejected === 1 ? "file was" : "files were"} skipped`);
+    }
+    if (skipped > 0) notes.push(`${skipped} already queued`);
+    if (revived > 0) notes.push(`${revived} ready to retry`);
+    notice = notes.length > 0 ? notes.join(" · ") : null;
+    if (supported.length === 0 && emptyMessage) error = emptyMessage;
   }
 
   function addFiles(files: FileList | File[]): void {
-    const incoming = Array.from(files);
-    if (incoming.length === 0) return;
-    error = null;
-    summary = null;
-    // Drop already-uploading rows from the merge (shouldn't happen because the
-    // dropzone is disabled mid-flight, but be defensive).
-    const kept = rows.filter((r) => r.state !== "uploading");
-    let merged: Row[] = [
-      ...kept,
-      ...incoming.map<Row>((file) => ({ file, state: "pending" })),
-    ];
-    if (merged.length > UPLOAD_MAX_FILES) {
-      error = `Up to ${UPLOAD_MAX_FILES} files per upload — kept the first ${UPLOAD_MAX_FILES}.`;
-      merged = merged.slice(0, UPLOAD_MAX_FILES);
-    }
-    rows = merged;
+    addCandidates(Array.from(files).map((file) => ({ file, path: file.name })));
   }
 
-  function removeRow(index: number): void {
+  function removeRow(id: number): void {
     if (uploading) return;
-    rows = rows.filter((_, i) => i !== index);
+    rows = rows.filter((row) => row.id !== id);
   }
 
   function pickClick(): void {
     inputEl?.click();
+  }
+
+  function pickFolderClick(): void {
+    folderInputEl?.click();
   }
 
   function onPick(event: Event): void {
@@ -98,37 +147,72 @@
     input.value = "";
   }
 
+  function onPickFolder(event: Event): void {
+    const input = event.currentTarget as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    // webkitRelativePath is "trip/day2/img.jpg"; keep it for display.
+    addCandidates(
+      files.map((file) => ({ file, path: file.webkitRelativePath || file.name })),
+      NOTHING_SUPPORTED,
+    );
+    input.value = "";
+  }
+
+  function hasFiles(event: DragEvent): boolean {
+    return Boolean(event.dataTransfer?.types?.includes("Files"));
+  }
+
   function onDragEnter(event: DragEvent): void {
+    if (!hasFiles(event)) return;
+    // Always keep the browser from opening the dropped file, even mid-run.
+    event.preventDefault();
     if (uploading) return;
-    if (event.dataTransfer?.types?.includes("Files")) {
-      event.preventDefault();
-      dragOver = true;
-    }
+    dragOver = true;
   }
 
   function onDragOver(event: DragEvent): void {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
     if (uploading) return;
-    if (event.dataTransfer?.types?.includes("Files")) {
-      event.preventDefault();
-      dragOver = true;
-    }
+    dragOver = true;
   }
 
   function onDragLeave(): void {
     dragOver = false;
   }
 
-  function onDrop(event: DragEvent): void {
-    if (uploading) return;
+  async function onDrop(event: DragEvent): Promise<void> {
+    if (!hasFiles(event)) return;
     event.preventDefault();
     dragOver = false;
-    if (event.dataTransfer?.files) addFiles(event.dataTransfer.files);
+    if (uploading) return;
+    const transfer = event.dataTransfer;
+    if (!transfer) return;
+    // items (unlike files) expose folder entries, so a dropped folder is
+    // walked instead of arriving as an unreadable 0-byte file. They are read
+    // synchronously — the drop's data store dies as soon as we await.
+    const items = Array.from(transfer.items ?? []).map((item) => ({
+      webkitGetAsEntry: () => item.webkitGetAsEntry(),
+      getAsFile: () => item.getAsFile(),
+    }));
+    if (items.length > 0) {
+      addCandidates(await collectDroppedCandidates(items), NOTHING_SUPPORTED);
+      return;
+    }
+    if (transfer.files) addFiles(transfer.files);
   }
 
-  function bytesLabel(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  // A drop anywhere on the modal belongs to the upload, and must not let the
+  // browser navigate to the file. The dropzone handles its own drops first, so
+  // only handle the ones that bubble up unhandled.
+  function onModalDragOver(event: DragEvent): void {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+  }
+
+  function onModalDrop(event: DragEvent): void {
+    if (event.defaultPrevented) return;
+    void onDrop(event);
   }
 
   async function submit(): Promise<void> {
@@ -137,72 +221,105 @@
     const oversized = pending.find((r) => r.file.size > uploadLimitFor(r.file).limitBytes);
     if (oversized) {
       const { mediaType, limitBytes } = uploadLimitFor(oversized.file);
-      error = `${oversized.file.name} is ${bytesLabel(oversized.file.size)}, over the ${(
+      error = `${oversized.path} is ${formatBytes(oversized.file.size)}, over the ${(
         limitBytes /
         (1024 * 1024)
       ).toFixed(0)} MiB ${mediaType} limit. Remove it to continue.`;
       return;
     }
+
     uploading = true;
     error = null;
+    notice = null;
     summary = null;
-    rows = rows.map((r) =>
-      r.state === "pending" ? { ...r, state: "uploading" as const, message: undefined } : r,
-    );
+    const batches = planUploadBatches(pending);
+    const run = new AbortController();
+    controller = run;
+    progress = { done: 0, total: pending.length };
+    let created = 0;
+    let duplicates = 0;
+    let failed = 0;
+    let finished = 0;
+
     try {
-      const response = await uploadFiles(pending.map((r) => r.file));
-      // Backend returns one entry per uploaded file in submission order. Build a
-      // FIFO map keyed on filename so duplicate filenames in the batch still
-      // line up correctly.
-      const queues = new Map<string, UploadEntry[]>();
-      for (const entry of response.uploads) {
-        const list = queues.get(entry.filename) ?? [];
-        list.push(entry);
-        queues.set(entry.filename, list);
+      // Sequential batches keep one request in flight (and one multipart temp
+      // set on the server) while allowing selections of any size.
+      for (const batch of batches) {
+        if (run.signal.aborted) break;
+        const start = finished + 1;
+        const inBatch = new Set(batch.map((candidate) => candidate.file));
+        rows = rows.map((row) =>
+          inBatch.has(row.file) ? { ...row, state: "uploading" as const, message: undefined } : row,
+        );
+        try {
+          const response = await uploadFiles(
+            batch.map((candidate) => candidate.file),
+            { signal: run.signal },
+          );
+          const outcomes = outcomesForBatch(response.uploads, batch.length);
+          const byFile = new Map(batch.map((candidate, index) => [candidate.file, outcomes[index]]));
+          rows = rows.map((row) => {
+            const outcome = byFile.get(row.file);
+            if (!outcome) return row;
+            if (outcome.kind === "failed") {
+              return { ...row, state: "failed", message: outcome.message, entry: outcome.entry };
+            }
+            return { ...row, state: outcome.kind, entry: outcome.entry };
+          });
+          created += response.created;
+          duplicates += response.duplicates;
+          failed += response.failed;
+        } catch (err) {
+          const message = run.signal.aborted
+            ? "upload cancelled"
+            : err instanceof ApiError
+              ? err.message
+              : err instanceof Error
+                ? err.message
+                : "upload failed";
+          rows = rows.map((row) =>
+            row.state === "uploading" && inBatch.has(row.file)
+              ? { ...row, state: "failed", message }
+              : row,
+          );
+          failed += batch.length;
+          if (!run.signal.aborted) {
+            error = batches.length > 1
+              ? `Batch ${start}–${finished + batch.length} failed: ${message}`
+              : message;
+          }
+          finished += batch.length;
+          break;
+        }
+        finished += batch.length;
+        progress = { done: finished, total: pending.length };
       }
-      rows = rows.map((row) => {
-        if (row.state !== "uploading") return row;
-        const list = queues.get(row.file.name);
-        const entry = list?.shift();
-        if (!entry) {
-          return { ...row, state: "failed", message: "no result returned" };
-        }
-        if (entry.error) {
-          return { ...row, state: "failed", message: entry.error, entry };
-        }
-        if (entry.duplicate) {
-          return { ...row, state: "duplicate", entry };
-        }
-        return { ...row, state: "created", entry };
-      });
-      summary = {
-        created: response.created,
-        duplicates: response.duplicates,
-        failed: response.failed,
-      };
-      if (response.created > 0) {
+    } finally {
+      controller = null;
+      uploading = false;
+      if (run.signal.aborted) {
+        // The modal was closed (or the run cancelled): drop the results so a
+        // reopen starts clean, but keep whatever files already landed visible.
+        progress = null;
+        summary = null;
+        error = null;
+      } else {
+        summary = { created, duplicates, failed };
+        progress = { done: finished, total: pending.length };
+      }
+      if (created > 0) {
         if (getMode().mode !== "library") setLibrary();
         bumpDataEpoch();
       }
-    } catch (err) {
-      const message =
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : "upload failed";
-      error = message;
-      rows = rows.map((row) =>
-        row.state === "uploading"
-          ? { ...row, state: "failed", message }
-          : row,
-      );
-    } finally {
-      uploading = false;
     }
   }
 
   let pendingCount = $derived(rows.filter((r) => r.state === "pending").length);
+  let progressLabel = $derived(
+    progress && progress.done < progress.total
+      ? `${progress.done} of ${progress.total} processed`
+      : null,
+  );
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -218,8 +335,11 @@
     tabindex="-1"
     class="fixed inset-0 z-[1300] grid place-items-center bg-black/[0.65] p-4 sm:p-8 backdrop-blur-md"
     onclick={(event) => {
+      if (uploading) return;
       if (event.target === event.currentTarget) close();
     }}
+    ondragover={onModalDragOver}
+    ondrop={onModalDrop}
   >
     <div
       use:focusTrap
@@ -238,10 +358,9 @@
         <button
           type="button"
           data-upload-close
-          aria-label="Close"
-          disabled={uploading}
+          aria-label={uploading ? "Cancel upload and close" : "Close"}
           onclick={close}
-          class="grid place-items-center w-9 h-9 bg-surface-2 text-ink-2 border-0 rounded-full cursor-pointer transition-colors duration-150 ease-soft hover:bg-bg-2 disabled:opacity-50 disabled:cursor-not-allowed"
+          class="grid place-items-center w-9 h-9 bg-surface-2 text-ink-2 border-0 rounded-full cursor-pointer transition-colors duration-150 ease-soft hover:bg-bg-2"
         >
           <Icon name="close" class="w-4 h-4" />
         </button>
@@ -261,9 +380,9 @@
             ? 'border-accent bg-accent-soft'
             : 'border-line-2 bg-bg-2 hover:bg-surface-2'}"
         >
-          <p class="m-0 text-ink font-medium">Drop files here or click to choose</p>
+          <p class="m-0 text-ink font-medium">Drop files or folders here, or click to choose</p>
           <p class="mt-1 text-[13px] text-muted">
-            JPEG, PNG, WEBP, AVIF, MP4, MOV, WEBM, MKV — up to {UPLOAD_MAX_FILES} files per batch; images up to 64 MiB and videos up to 2 GiB each.
+            JPEG, PNG, WEBP, AVIF, MP4, MOV, WEBM, MKV — any number of files; images up to 64 MiB and videos up to 2 GiB each.
           </p>
         </button>
         <input
@@ -275,6 +394,27 @@
           class="hidden"
           onchange={onPick}
         />
+        <input
+          bind:this={folderInputEl}
+          data-upload-folder-input
+          type="file"
+          multiple
+          webkitdirectory
+          class="hidden"
+          onchange={onPickFolder}
+        />
+
+        {#if !uploading && !summary}
+          <button
+            type="button"
+            data-upload-folder-trigger
+            onclick={pickFolderClick}
+            class="self-start inline-flex items-center gap-1.5 px-3 py-1.5 bg-surface text-ink-2 border border-line-2 rounded-full text-[13px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-surface-2"
+          >
+            <Icon name="collections" class="w-4 h-4" />
+            Choose a folder
+          </button>
+        {/if}
 
         {#if error}
           <p
@@ -285,9 +425,13 @@
           </p>
         {/if}
 
+        {#if notice}
+          <p data-upload-notice class="m-0 text-[12.5px] text-muted-2">{notice}</p>
+        {/if}
+
         {#if rows.length > 0}
           <ul class="m-0 p-0 list-none flex flex-col gap-1.5">
-            {#each rows as row, idx (`${row.file.name}-${idx}`)}
+            {#each rows as row (row.id)}
               <li
                 data-upload-row
                 data-upload-state={row.state}
@@ -314,16 +458,16 @@
                   {/if}
                 </span>
                 <div class="flex-1 min-w-0">
-                  <p class="m-0 truncate text-ink-2 font-medium">{row.file.name}</p>
+                  <p class="m-0 truncate text-ink-2 font-medium" title={row.path}>{row.path}</p>
                   <p class="m-0 text-[12px] text-muted-2 truncate">
-                    {bytesLabel(row.file.size)}{#if row.state === "duplicate"} · already in library{:else if row.state === "created"} · queued for indexing{:else if row.state === "failed" && row.message} · {row.message}{:else if row.state === "uploading"} · uploading…{/if}
+                    {formatBytes(row.file.size)}{#if row.state === "duplicate"} · already in library{:else if row.state === "created"} · queued for indexing{:else if row.state === "failed" && row.message} · {row.message}{:else if row.state === "uploading"} · uploading…{/if}
                   </p>
                 </div>
-                {#if row.state === "pending"}
+                {#if row.state === "pending" || row.state === "failed"}
                   <button
                     type="button"
-                    aria-label="Remove {row.file.name}"
-                    onclick={() => removeRow(idx)}
+                    aria-label="Remove {row.path}"
+                    onclick={() => removeRow(row.id)}
                     class="grid place-items-center w-7 h-7 rounded-full bg-surface text-muted-2 border-0 cursor-pointer transition-colors duration-150 ease-soft hover:bg-surface-2 hover:text-ink"
                   >
                     <Icon name="close" class="w-3.5 h-3.5" />
@@ -342,29 +486,34 @@
       </div>
 
       <div
-        class="flex items-center justify-end gap-2 px-6 py-4 border-t border-line bg-bg-2"
+        class="flex items-center justify-between gap-2 px-6 py-4 border-t border-line bg-bg-2"
       >
-        <button
-          type="button"
-          onclick={close}
-          disabled={uploading}
-          class="px-[14px] py-[9px] bg-surface text-ink-2 border border-line-2 rounded-full text-[13.5px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {summary ? "Done" : "Cancel"}
-        </button>
-        <button
-          type="button"
-          data-upload-submit
-          onclick={submit}
-          disabled={uploading || pendingCount === 0}
-          class="px-[14px] py-[9px] bg-ink text-[#fffdf8] border border-ink rounded-full text-[13.5px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-[#2d2924] disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {uploading
-            ? "Uploading…"
-            : pendingCount > 0
-              ? `Upload ${pendingCount}`
-              : "Upload"}
-        </button>
+        <p data-upload-progress class="m-0 text-[12.5px] text-muted-2">
+          {#if progressLabel}{progressLabel}{:else if rows.length > 0}{rows.length} {rows.length === 1 ? "file" : "files"} selected{/if}
+        </p>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            data-upload-cancel
+            onclick={close}
+            class="px-[14px] py-[9px] bg-surface text-ink-2 border border-line-2 rounded-full text-[13.5px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-surface-2"
+          >
+            {uploading ? "Cancel upload" : summary ? "Done" : "Cancel"}
+          </button>
+          <button
+            type="button"
+            data-upload-submit
+            onclick={submit}
+            disabled={uploading || pendingCount === 0}
+            class="px-[14px] py-[9px] bg-ink text-[#fffdf8] border border-ink rounded-full text-[13.5px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-[#2d2924] disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {uploading
+              ? "Uploading…"
+              : pendingCount > 0
+                ? `Upload ${pendingCount}`
+                : "Upload"}
+          </button>
+        </div>
       </div>
     </div>
   </div>
