@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -197,11 +198,25 @@ func (f *fakeIndex) SearchByImageID(context.Context, int64, int64, int) ([]vecto
 
 func setupQueueTest(t *testing.T) (*Queue, *sql.DB) {
 	t.Helper()
+	return setupQueueTestDSN(t, ":memory:")
+}
 
-	sqlDB, err := sql.Open("sqlite3", ":memory:")
+// setupQueueTestFile uses a file-backed database with the production pool shape
+// (one connection), so connection-level failures can be reproduced.
+func setupQueueTestFile(t *testing.T) (*Queue, *sql.DB) {
+	t.Helper()
+	return setupQueueTestDSN(t, "file:"+filepath.Join(t.TempDir(), "queue.sqlite")+"?_journal_mode=WAL&_busy_timeout=2000")
+}
+
+func setupQueueTestDSN(t *testing.T, dsn string) (*Queue, *sql.DB) {
+	t.Helper()
+
+	sqlDB, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	if err := db.RunMigrations(context.Background(), sqlDB); err != nil {
@@ -253,6 +268,44 @@ VALUES ('embed_image', 1, ?, 'pending')
 	}
 
 	return q, sqlDB
+}
+
+// poisonQueueConn leaves the worker's single pooled connection inside a SQLite
+// transaction that database/sql does not know about, the state an interrupted
+// COMMIT leaves behind.
+func poisonQueueConn(t *testing.T, sqlDB *sql.DB) {
+	t.Helper()
+	conn, err := sqlDB.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("acquire conn: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.Raw(func(dc any) error {
+		execer, ok := dc.(driver.Execer)
+		if !ok {
+			return fmt.Errorf("driver connection does not implement driver.Execer")
+		}
+		_, err := execer.Exec("BEGIN", nil)
+		return err
+	}); err != nil {
+		t.Fatalf("begin behind database/sql: %v", err)
+	}
+}
+
+func TestClaimRecoversFromConnectionStuckInAbortedTransaction(t *testing.T) {
+	q, sqlDB := setupQueueTestFile(t)
+	poisonQueueConn(t, sqlDB)
+
+	jobs, err := q.claimBatch(context.Background(), "test-worker", 1)
+	if err != nil {
+		t.Fatalf("claim batch after a poisoned connection: %v", err)
+	}
+	if len(jobs) != 1 {
+		t.Fatalf("expected one claimed job, got %d", len(jobs))
+	}
+	if jobs[0].LeaseOwner != "test-worker" {
+		t.Fatalf("unexpected lease owner: %+v", jobs[0])
+	}
 }
 
 func seedVideoTranscribeJob(t *testing.T, q *Queue, sqlDB *sql.DB, videoID int64, jobID int64) int64 {
@@ -841,9 +894,8 @@ VALUES (32, 'annotate_video', NULL, 11, 1, 'pending')
 }
 
 func TestProcessOneAnnotateVideoWithMissingFrameAnnotationsSingleConn(t *testing.T) {
+	// setupQueueTest already pins the production pool shape (one connection).
 	q, sqlDB := setupQueueTest(t)
-	sqlDB.SetMaxOpenConns(1)
-	sqlDB.SetMaxIdleConns(1)
 
 	if _, err := sqlDB.Exec(`DELETE FROM index_jobs WHERE id = 1`); err != nil {
 		t.Fatalf("delete default embed job: %v", err)

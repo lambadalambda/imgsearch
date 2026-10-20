@@ -105,7 +105,7 @@ func (q *Queue) ProcessOne(ctx context.Context, owner string) (bool, error) {
 }
 
 func (q *Queue) claimNext(ctx context.Context, owner string) (claimedJob, bool, error) {
-	tx, err := q.DB.BeginTx(ctx, nil)
+	tx, err := q.beginTx(ctx)
 	if err != nil {
 		return claimedJob{}, false, fmt.Errorf("begin claim tx: %w", err)
 	}
@@ -173,13 +173,31 @@ WHERE id = ?
 		return claimedJob{}, false, nil
 	}
 
-	if err := tx.Commit(); err != nil {
+	if err := q.commitTx(tx); err != nil {
 		return claimedJob{}, false, fmt.Errorf("commit claim tx: %w", err)
 	}
 
 	job.Attempts++
 	job.LeaseOwner = owner
 	return job, true, nil
+}
+
+// beginTx starts a transaction, recovering from a pooled connection that is
+// stuck inside an aborted SQLite transaction (see db.IsStuckTransaction).
+func (q *Queue) beginTx(ctx context.Context) (*sql.Tx, error) {
+	return db.BeginTxRecovering(ctx, q.DB, db.DefaultMaxIdleConns)
+}
+
+// commitTx commits a transaction. A failed COMMIT can leave the connection
+// inside the transaction, so the idle connections are discarded and the next
+// transaction starts on a clean connection instead of failing forever.
+func (q *Queue) commitTx(tx *sql.Tx) error {
+	if err := tx.Commit(); err != nil {
+		log.Printf("worker: commit failed, discarding idle sqlite connections: %v", err)
+		db.DiscardIdle(q.DB, db.DefaultMaxIdleConns)
+		return err
+	}
+	return nil
 }
 
 func (q *Queue) claimBatch(ctx context.Context, owner string, limit int) ([]claimedJob, error) {
@@ -203,7 +221,7 @@ func (q *Queue) claimBatchWithLimits(ctx context.Context, owner string, limits c
 		limit = 1
 	}
 
-	tx, err := q.DB.BeginTx(ctx, nil)
+	tx, err := q.beginTx(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin claim batch tx: %w", err)
 	}
@@ -370,7 +388,7 @@ ORDER BY created_at ASC
 		return nil, nil
 	}
 
-	if err := tx.Commit(); err != nil {
+	if err := q.commitTx(tx); err != nil {
 		return nil, fmt.Errorf("commit claim batch tx: %w", err)
 	}
 
@@ -1017,7 +1035,7 @@ func annotationMissing(description string, tags []string) bool {
 }
 
 func (q *Queue) storeImageAnnotation(ctx context.Context, imageID int64, annotation embedder.ImageAnnotation) error {
-	tx, err := q.DB.BeginTx(ctx, nil)
+	tx, err := q.beginTx(ctx)
 	if err != nil {
 		return fmt.Errorf("begin store annotation tx: %w", err)
 	}
@@ -1034,7 +1052,7 @@ WHERE id = ?
 		_ = tx.Rollback()
 		return fmt.Errorf("update image tags: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
+	if err := q.commitTx(tx); err != nil {
 		return fmt.Errorf("commit store annotation tx: %w", err)
 	}
 	return nil
@@ -1069,7 +1087,7 @@ WHERE id = ?
 }
 
 func (q *Queue) completeJob(ctx context.Context, job claimedJob, annotation *embedder.ImageAnnotation) error {
-	tx, err := q.DB.BeginTx(ctx, nil)
+	tx, err := q.beginTx(ctx)
 	if err != nil {
 		return fmt.Errorf("begin complete tx: %w", err)
 	}
@@ -1110,7 +1128,7 @@ WHERE id = ?
 		return fmt.Errorf("mark job done: %w", err)
 	}
 
-	if err := tx.Commit(); err != nil {
+	if err := q.commitTx(tx); err != nil {
 		return fmt.Errorf("commit complete tx: %w", err)
 	}
 
@@ -1118,7 +1136,7 @@ WHERE id = ?
 }
 
 func (q *Queue) completeVideoAnnotationJob(ctx context.Context, job claimedJob, annotation *embedder.VideoAnnotation) error {
-	tx, err := q.DB.BeginTx(ctx, nil)
+	tx, err := q.beginTx(ctx)
 	if err != nil {
 		return fmt.Errorf("begin complete video annotation tx: %w", err)
 	}
@@ -1157,14 +1175,14 @@ WHERE id = ?
 		return fmt.Errorf("mark video annotation job done: %w", err)
 	}
 
-	if err := tx.Commit(); err != nil {
+	if err := q.commitTx(tx); err != nil {
 		return fmt.Errorf("commit complete video annotation tx: %w", err)
 	}
 	return nil
 }
 
 func (q *Queue) completeVideoTranscriptJob(ctx context.Context, job claimedJob, videoID int64, transcript transcribe.Transcript, vec []float32) error {
-	tx, err := q.DB.BeginTx(ctx, nil)
+	tx, err := q.beginTx(ctx)
 	if err != nil {
 		return fmt.Errorf("begin complete video transcript tx: %w", err)
 	}
@@ -1201,7 +1219,7 @@ DO UPDATE SET dim = excluded.dim, vector_blob = excluded.vector_blob, updated_at
 		_ = tx.Rollback()
 		return fmt.Errorf("mark transcript job done: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
+	if err := q.commitTx(tx); err != nil {
 		return fmt.Errorf("commit complete video transcript tx: %w", err)
 	}
 	return nil

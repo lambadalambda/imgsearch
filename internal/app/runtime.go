@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"path/filepath"
 
+	"imgsearch/internal/db"
 	"imgsearch/internal/vectorindex"
 )
 
@@ -118,7 +120,10 @@ func InitializeDataRuntime(ctx context.Context, cfg DataRuntimeConfig, deps Data
 	}
 
 	sqlDB.SetMaxOpenConns(1)
-	sqlDB.SetMaxIdleConns(1)
+	sqlDB.SetMaxIdleConns(db.DefaultMaxIdleConns)
+	db.RecoverHook = func(err error) {
+		log.Printf("sqlite: discarded a connection stuck in an aborted transaction: %v", err)
+	}
 
 	index, validateVectorBackend, err := deps.BuildVectorBackend(resolvedVectorBackend, sqlDB)
 	if err != nil {
