@@ -328,7 +328,7 @@ func TestStrictImportConcurrentServicesKeepLargest(t *testing.T) {
 }
 
 func TestStrictImportCommitFailureRestoresOldEntry(t *testing.T) {
-	svc, db := setupService(t)
+	svc, db := setupFileService(t)
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(`PRAGMA foreign_keys=ON`); err != nil {
 		t.Fatal(err)

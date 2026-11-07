@@ -68,10 +68,10 @@ recovery is removed.
 
 ## Follow-ups (out of scope here, same latent bug)
 
-- The HTTP handlers (`internal/images`, `internal/videos`, `internal/upload`,
+- Remaining HTTP handlers (`internal/images`, `internal/videos`,
   `internal/settings`, `internal/jobs`) still call `db.BeginTx` directly, so a
-  failed commit there can poison the pool too; adopt `db.BeginTx`/`DiscardIdle`
-  in those paths.
+  failed commit there can poison the pool too. Uploads now have
+  [separate recovery coverage](recover-uploads-from-stuck-transactions.md).
 - The root cause of the interrupted commit was not captured in the log: adding
   the SQLite error to the commit failure message would make a future instance
   diagnosable.

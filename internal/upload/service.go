@@ -12,12 +12,14 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"imgsearch/internal/db"
 	"imgsearch/internal/exif"
 	"imgsearch/internal/jobkind"
 	"imgsearch/internal/phash"
@@ -229,6 +231,14 @@ type StoreResult struct {
 	ReplacedImageID int64
 }
 
+// rollbackTx also handles early returns; sql.ErrTxDone after a commit is harmless.
+func (s *Service) rollbackTx(tx *sql.Tx) {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		log.Printf("upload: rollback failed, discarding idle sqlite connections: %v", err)
+		db.DiscardIdle(s.DB, db.DefaultMaxIdleConns)
+	}
+}
+
 func (s *Service) Store(ctx context.Context, originalName string, src io.Reader) (StoreResult, error) {
 	if s == nil || s.DB == nil {
 		return StoreResult{}, fmt.Errorf("service db is nil")
@@ -317,10 +327,11 @@ func (s *Service) Store(ctx context.Context, originalName string, src io.Reader)
 	storageRel := filepath.ToSlash(filepath.Join("images", digest))
 	storageAbs := filepath.Join(s.DataDir, storageRel)
 
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, err := db.BeginTxRecovering(ctx, s.DB, db.DefaultMaxIdleConns)
 	if err != nil {
 		return StoreResult{}, fmt.Errorf("begin tx: %w", err)
 	}
+	defer s.rollbackTx(tx)
 
 	res, err := tx.ExecContext(ctx, `
 INSERT INTO images(sha256, original_name, storage_path, mime_type, width, height, captured_at, phash)
@@ -328,13 +339,11 @@ VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(sha256) DO NOTHING
 `, digest, originalName, storageRel, mime, width, height, capturedAt, perceptualHash)
 	if err != nil {
-		_ = tx.Rollback()
 		return StoreResult{}, fmt.Errorf("insert image: %w", err)
 	}
 
 	rows, err := res.RowsAffected()
 	if err != nil {
-		_ = tx.Rollback()
 		return StoreResult{}, fmt.Errorf("rows affected: %w", err)
 	}
 
@@ -342,7 +351,6 @@ ON CONFLICT(sha256) DO NOTHING
 	if rows > 0 {
 		out.ImageID, err = res.LastInsertId()
 		if err != nil {
-			_ = tx.Rollback()
 			return StoreResult{}, fmt.Errorf("last insert id: %w", err)
 		}
 	} else {
@@ -350,7 +358,6 @@ ON CONFLICT(sha256) DO NOTHING
 			`SELECT id, storage_path FROM images WHERE sha256 = ?`,
 			digest,
 		).Scan(&out.ImageID, &out.StoragePath); err != nil {
-			_ = tx.Rollback()
 			return StoreResult{}, fmt.Errorf("load existing image: %w", err)
 		}
 	}
@@ -358,7 +365,6 @@ ON CONFLICT(sha256) DO NOTHING
 	if rows > 0 && s.DeduplicateStrict {
 		out, err = consolidateStrict(ctx, tx, out, perceptualHash, width, height)
 		if err != nil {
-			_ = tx.Rollback()
 			return StoreResult{}, fmt.Errorf("consolidate strict duplicate: %w", err)
 		}
 	}
@@ -368,7 +374,6 @@ INSERT INTO index_jobs(kind, image_id, model_id, state)
 VALUES(?, ?, ?, 'pending')
 ON CONFLICT DO NOTHING
 `, jobkind.EmbedImage, out.ImageID, s.ModelID); err != nil {
-		_ = tx.Rollback()
 		return StoreResult{}, fmt.Errorf("insert index job: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -384,19 +389,18 @@ WHERE i.id = ?
   )
 ON CONFLICT DO NOTHING
 `, jobkind.AnnotateImage, s.ModelID, out.ImageID); err != nil {
-		_ = tx.Rollback()
 		return StoreResult{}, fmt.Errorf("insert annotation job: %w", err)
 	}
 
 	if !out.Duplicate || out.ReplacedImageID != 0 {
 		if err := moveFile(tmpPath, storageAbs); err != nil {
-			_ = tx.Rollback()
 			return StoreResult{}, fmt.Errorf("move upload to storage: %w", err)
 		}
 		renamed = true
 	}
 
 	if err := tx.Commit(); err != nil {
+		db.DiscardIdle(s.DB, db.DefaultMaxIdleConns)
 		return StoreResult{}, fmt.Errorf("commit tx: %w", err)
 	}
 
@@ -445,10 +449,11 @@ func (s *Service) storeVideo(ctx context.Context, originalName string, tmpDir st
 		return StoreResult{}, fmt.Errorf("%w: video sampling produced no frames", ErrVideoProcessingFailed)
 	}
 
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, err := db.BeginTxRecovering(ctx, s.DB, db.DefaultMaxIdleConns)
 	if err != nil {
 		return StoreResult{}, fmt.Errorf("begin video tx: %w", err)
 	}
+	defer s.rollbackTx(tx)
 	committed := false
 	renamedPaths := make([]string, 0, len(sample.Frames)+1)
 	defer func() {
@@ -468,17 +473,14 @@ VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(sha256) DO NOTHING
 `, digest, originalName, storageRel, mime, sample.DurationMS, sample.Width, sample.Height, len(sample.Frames))
 	if err != nil {
-		_ = tx.Rollback()
 		return StoreResult{}, fmt.Errorf("insert video: %w", err)
 	}
 	rows, err := res.RowsAffected()
 	if err != nil {
-		_ = tx.Rollback()
 		return StoreResult{}, fmt.Errorf("video rows affected: %w", err)
 	}
 	if rows == 0 {
 		err := tx.QueryRowContext(ctx, `SELECT id, storage_path FROM videos WHERE sha256 = ?`, digest).Scan(&out.VideoID, &out.StoragePath)
-		_ = tx.Rollback()
 		if err != nil {
 			return StoreResult{}, fmt.Errorf("load existing video: %w", err)
 		}
@@ -487,14 +489,12 @@ ON CONFLICT(sha256) DO NOTHING
 	}
 	out.VideoID, err = res.LastInsertId()
 	if err != nil {
-		_ = tx.Rollback()
 		return StoreResult{}, fmt.Errorf("video last insert id: %w", err)
 	}
 
 	for _, frame := range sample.Frames {
 		_, renamed, err := s.storeVideoFrameTx(ctx, tx, out.VideoID, frame)
 		if err != nil {
-			_ = tx.Rollback()
 			return StoreResult{}, err
 		}
 		if renamed != "" {
@@ -507,7 +507,6 @@ INSERT INTO index_jobs(kind, image_id, video_id, model_id, state)
 VALUES(?, NULL, ?, ?, 'pending')
 ON CONFLICT DO NOTHING
 `, jobkind.TranscribeVideo, out.VideoID, s.ModelID); err != nil {
-			_ = tx.Rollback()
 			return StoreResult{}, fmt.Errorf("insert transcribe job: %w", err)
 		}
 	}
@@ -516,17 +515,16 @@ INSERT INTO index_jobs(kind, image_id, video_id, model_id, state)
 VALUES(?, NULL, ?, ?, 'pending')
 ON CONFLICT DO NOTHING
 `, jobkind.AnnotateVideo, out.VideoID, s.ModelID); err != nil {
-		_ = tx.Rollback()
 		return StoreResult{}, fmt.Errorf("insert video annotation job: %w", err)
 	}
 
 	if err := moveFile(tmpPath, storageAbs); err != nil {
-		_ = tx.Rollback()
 		return StoreResult{}, fmt.Errorf("move upload to video storage: %w", err)
 	}
 	renamedPaths = append(renamedPaths, storageAbs)
 
 	if err := tx.Commit(); err != nil {
+		db.DiscardIdle(s.DB, db.DefaultMaxIdleConns)
 		return StoreResult{}, fmt.Errorf("commit video tx: %w", err)
 	}
 	committed = true

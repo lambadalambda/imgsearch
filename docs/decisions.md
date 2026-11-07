@@ -12,8 +12,8 @@
 
 ## ADR-003: Queue Reliability Model
 - Context: Background indexing must survive process crashes and restarts.
-- Decision: Use lease-based jobs (`pending`, `leased`, `done`, `failed`) with expiry and recovery. The SQLite pool has exactly one connection (`db.DefaultMaxIdleConns`), so a connection stranded inside an aborted transaction would block every later `BEGIN`; worker transaction paths go through `db.BeginTxRecovering`, which discards idle connections and retries once, and a failed commit discards them too.
-- Consequences: No permanently stuck in-flight jobs and predictable retry behavior, including after a driver-level commit or rollback failure that leaves SQLite mid-transaction.
+- Decision: Use lease-based jobs (`pending`, `leased`, `done`, `failed`) with expiry and recovery. The SQLite pool has exactly one connection (`db.DefaultMaxIdleConns`), so a connection stranded inside an aborted transaction would block every later `BEGIN`; worker and image/video upload transaction paths go through `db.BeginTxRecovering`, which discards idle connections and retries once. Failed commits discard idle connections too. Uploads also defer rollback on every exit and discard the idle connection if rollback fails, while preserving the original upload error and ignoring `sql.ErrTxDone` after a completed transaction.
+- Consequences: No permanently stuck in-flight jobs and predictable retry behavior, including after a driver-level commit or rollback failure that leaves SQLite mid-transaction. Recovery is for file-backed SQLite: reconnection would lose a private `:memory:` database, so recovery and commit-failure tests use temporary database files. Other HTTP transaction paths are not changed by the upload fix.
 
 ## ADR-004: Content-Addressed File Storage
 - Context: Duplicate uploads and idempotency should be easy to reason about.

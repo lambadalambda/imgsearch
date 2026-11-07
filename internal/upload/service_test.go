@@ -26,13 +26,18 @@ func setupService(t *testing.T) (*Service, *sql.DB) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
+	return setupServiceDB(t, sqlDB)
+}
+
+func setupServiceDB(t *testing.T, sqlDB *sql.DB) (*Service, *sql.DB) {
+	t.Helper()
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	if err := db.RunMigrations(context.Background(), sqlDB); err != nil {
 		t.Fatalf("run migrations: %v", err)
 	}
 
-	_, err = sqlDB.Exec(`
+	_, err := sqlDB.Exec(`
 INSERT INTO embedding_models(name, version, dimensions, metric, normalized)
 VALUES('test-model', 'v1', 4, 'cosine', 1)
 `)

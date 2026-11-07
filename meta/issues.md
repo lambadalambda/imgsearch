@@ -22,6 +22,7 @@
 
 ## Upload
 
+- [ ] [Recover the video duplicate lookup before returning a result](issues/recover-video-duplicate-lookup.md)
 - [ ] [Offer Retry failed in the Upload modal](issues/offer-upload-retry-failed.md)
 
 ## Review 2026-09-21
