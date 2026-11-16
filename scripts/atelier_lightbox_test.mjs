@@ -119,6 +119,36 @@ export async function lightboxChecks(browser, baseURL, images) {
     await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("Escape");
     assert(await opener.evaluate((el) => el === document.activeElement), "close restores opener focus");
+
+    // Give the player real portrait metadata without a codec or media file dependency.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.locator('[data-pin-key="video:200"] [data-pin-media]').click();
+    const video = box.locator("video");
+    await video.evaluate(async (el) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 720;
+      canvas.height = 1280;
+      canvas.getContext("2d").fillRect(0, 0, 720, 1280);
+      el.muted = true;
+      el.srcObject = canvas.captureStream(1);
+      await el.play();
+    });
+    for (const viewport of [{ width: 1280, height: 900 }, { width: 1280, height: 600 }, { width: 390, height: 720 }]) {
+      await page.setViewportSize(viewport);
+      const fits = await video.evaluate((el) => {
+        const player = el.getBoundingClientRect();
+        const stage = el.parentElement.getBoundingClientRect();
+        return el.videoHeight > el.videoWidth && el.controls
+          && player.top >= stage.top - 1 && player.bottom <= stage.bottom + 1
+          && player.left >= stage.left - 1 && player.right <= stage.right + 1
+          && player.top >= 0 && player.bottom <= innerHeight;
+      });
+      assert(fits, `portrait video and native controls fit the media stage at ${viewport.width}x${viewport.height}`);
+    }
+    await video.evaluate((el) => {
+      el.srcObject.getTracks().forEach((track) => track.stop());
+      el.srcObject = null;
+    });
   } finally {
     releaseSave();
     await page.close();

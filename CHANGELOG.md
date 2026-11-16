@@ -3,6 +3,7 @@
 All notable changes to this project are tracked in this file.
 
 ## Unreleased
+- fix(lightbox): fit portrait videos and their playback controls inside the viewer instead of clipping them below the media area. Size the viewer to the visible viewport, including mobile browser bars.
 - fix(ui): mix random library images and videos by a shared seeded rank instead of fixed alternation. New shuffles put the last 200 displayed library items after unseen items, with stable retries/load-more and unchanged NSFW totals. Mixed pagination now fetches complete prefixes beyond the API's 200-item page limit.
 - fix(upload): recover image and video uploads when SQLite has an unfinished transaction on its pooled connection. Retry the stuck `BEGIN` once, discard idle connections after failed commits or rollbacks, and keep the original upload error. Previously every upload could return HTTP 400 until the service restarted.
 - fix(worker): recover when the SQLite connection is left inside an aborted transaction. A `COMMIT` that does not complete (cancelled job context, failed statement) used to hand the connection back to the single-connection pool mid-transaction, after which every later `BEGIN` failed with `cannot start a transaction within a transaction` and the worker stopped claiming jobs until a restart. Transaction paths now discard the stuck connection and retry once, logging the recovery.

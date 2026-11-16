@@ -854,15 +854,19 @@ async function assertThumbnailFallback(page, selector, requestedMedia) {
 let browser;
 try {
   browser = await chromium.launch();
-  if (!process.env.ATELIER_SCOPE_ONLY) {
-    if (!process.env.ATELIER_NAV_ONLY) {
-      await settingsDraftChecks(browser, baseURL, settingsState);
-      await smokeChecks(browser);
+  if (process.env.ATELIER_LIGHTBOX_ONLY) {
+    await lightboxChecks(browser, baseURL, sampleImages);
+  } else {
+    if (!process.env.ATELIER_SCOPE_ONLY) {
+      if (!process.env.ATELIER_NAV_ONLY) {
+        await settingsDraftChecks(browser, baseURL, settingsState);
+        await smokeChecks(browser);
+      }
+      await navigationChecks(browser, baseURL);
     }
-    await navigationChecks(browser, baseURL);
+    await healthChecks(browser, baseURL);
+    await replacementScopeChecks(browser, baseURL);
   }
-  await healthChecks(browser, baseURL);
-  await replacementScopeChecks(browser, baseURL);
 } finally {
   if (browser) await browser.close();
   server.close();

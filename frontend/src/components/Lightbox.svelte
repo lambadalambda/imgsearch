@@ -182,9 +182,10 @@
     inert={$collectionPickerTarget !== null}
     onclick={handleBackdropClick}
   >
+    <!-- A definite height lets media shrink within the grid, including its controls. -->
     <div
       use:focusTrap
-      class="relative bg-surface rounded-[20px] shadow-[0_30px_80px_rgba(0,0,0,0.45)] w-[min(1100px,calc(100vw-32px))] max-h-[calc(100vh-32px)] grid grid-rows-[minmax(180px,55vh)_minmax(0,1fr)] overflow-hidden md:grid-rows-1 md:grid-cols-[minmax(0,1fr)_320px]"
+      class="relative bg-surface rounded-[20px] shadow-[0_30px_80px_rgba(0,0,0,0.45)] w-[min(1100px,calc(100vw-32px))] h-[calc(100dvh-48px)] grid grid-rows-[minmax(180px,55dvh)_minmax(0,1fr)] overflow-hidden md:grid-rows-[minmax(0,1fr)] md:grid-cols-[minmax(0,1fr)_320px]"
     >
       <button
         type="button"
@@ -195,7 +196,7 @@
         <Icon name="close" class="w-4 h-4" />
       </button>
 
-      <div class="relative bg-[#181613] grid place-items-center min-h-0 overflow-hidden">
+      <div class="relative bg-[#181613] grid grid-rows-[minmax(0,1fr)] place-items-center min-h-0 min-w-0 overflow-hidden">
         {#if canPrev || canNext}
           <button
             type="button"
@@ -228,13 +229,13 @@
             playsinline
             preload="auto"
             poster={pin.thumbUrl}
-            class="block max-w-full max-h-full w-auto h-auto object-contain"
+            class="block min-w-0 min-h-0 w-full h-full object-contain"
           ></video>
         {:else}
           <img
             src={pin.mediaUrl}
             alt={pin.title}
-            class="block max-w-full max-h-full w-auto h-auto object-contain"
+            class="block min-w-0 min-h-0 w-full h-full object-contain"
           />
         {/if}
       </div>
