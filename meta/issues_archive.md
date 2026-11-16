@@ -167,3 +167,4 @@
 - [x] [Allow arbitrary batch sizes and folder uploads in the Upload modal](issues/upload-arbitrary-batches-and-folders.md)
 - [x] [Deploy folder/batch uploads to the home instance](issues/deploy-folder-batch-uploads.md)
 - [x] [Recover the worker from a connection stuck in an aborted SQLite transaction](issues/worker-stuck-transaction-recovery.md)
+- [x] [Mix random library order and deprioritize recent items](issues/mix-random-library-and-deprioritize-recent.md)

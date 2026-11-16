@@ -83,6 +83,8 @@ export function pinFromImage(record: ImageRecord): Pin {
     isNSFW: tagsIncludeNSFW(tags),
     createdAt: record.created_at,
     capturedAt: record.captured_at,
+    randomRank: record.random_rank,
+    recent: record.recent,
     annotationState: record.annotation_state,
     annotationUpdatedAt: record.annotation_updated_at,
   };
@@ -109,6 +111,8 @@ export function pinFromVideo(record: VideoRecord): Pin {
     mimeType: record.mime_type,
     createdAt: record.created_at,
     capturedAt: record.captured_at,
+    randomRank: record.random_rank,
+    recent: record.recent,
     annotationState: record.annotation_state,
     annotationUpdatedAt: record.annotation_updated_at,
   };

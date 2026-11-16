@@ -3,6 +3,8 @@ export type MediaType = "image" | "video";
 export type AnnotationState = "queued" | "annotating" | "failed" | "done" | "none";
 
 export interface ImageRecord {
+  random_rank?: number;
+  recent?: boolean;
   image_id: number;
   original_name: string;
   storage_path: string;
@@ -175,6 +177,8 @@ export interface UploadBatchResponse {
 /** A unified pin used by the masonry grid, abstracting over images, videos,
  *  and search results. */
 export interface Pin {
+  randomRank?: number;
+  recent?: boolean;
   /** Stable id for the DOM key; combines media type + id. */
   key: string;
   imageId: number;

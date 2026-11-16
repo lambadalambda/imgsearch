@@ -11,6 +11,7 @@ import (
 	"imgsearch/internal/annotationtext"
 	"imgsearch/internal/httputil"
 	"imgsearch/internal/jobkind"
+	"imgsearch/internal/libraryorder"
 	"imgsearch/internal/mediaops"
 	"imgsearch/internal/nsfwsql"
 	"imgsearch/internal/tagutil"
@@ -24,6 +25,8 @@ type Handler struct {
 }
 
 type ImageItem struct {
+	RandomRank   *int64 `json:"random_rank,omitempty"`
+	Recent       bool   `json:"recent,omitempty"`
 	ImageID      int64  `json:"image_id"`
 	OriginalName string `json:"original_name"`
 	StoragePath  string `json:"storage_path"`
@@ -57,14 +60,13 @@ const (
 	listOrderRandom   = "random"
 	listOrderCaptured = "captured"
 	capturedAtExpr    = "COALESCE(NULLIF(i.captured_at, ''), i.created_at)"
-	randomOrderMask   = int64(2147483647)
 )
 
 func List(ctx context.Context, db *sql.DB, modelID int64, limit int, offset int, includeNSFW bool) (ListResponse, error) {
 	return listWithOrder(ctx, db, modelID, limit, offset, includeNSFW, listOrderNewest, 0)
 }
 
-func listWithOrder(ctx context.Context, db *sql.DB, modelID int64, limit int, offset int, includeNSFW bool, order string, seed int64) (ListResponse, error) {
+func listWithOrder(ctx context.Context, db *sql.DB, modelID int64, limit int, offset int, includeNSFW bool, order string, seed int64, recent ...int64) (ListResponse, error) {
 	if db == nil {
 		return ListResponse{}, fmt.Errorf("images database unavailable")
 	}
@@ -82,9 +84,7 @@ func listWithOrder(ctx context.Context, db *sql.DB, modelID int64, limit int, of
 		orderClause = capturedAtExpr + " DESC, i.id DESC"
 	}
 	if order == listOrderRandom {
-		seed = seed & randomOrderMask
-		orderClause = "((((i.id * 1103515245 + ?) & 2147483647) | (((i.id * 1103515245 + ?) & 2147483647) >> 16)) * 1103515245 + 12345) & 2147483647 ASC, i.id ASC"
-		args = append(args, seed, seed)
+		orderClause = libraryorder.Clause("i.id", seed, libraryorder.ImageSalt, recent)
 	}
 	args = append(args, limit, offset)
 
@@ -122,6 +122,11 @@ LIMIT ? OFFSET ?
 		item, err := scanImageItem(rows)
 		if err != nil {
 			return ListResponse{}, err
+		}
+		if order == listOrderRandom {
+			rank := libraryorder.Rank(item.ImageID, seed, libraryorder.ImageSalt)
+			item.RandomRank = &rank
+			item.Recent = libraryorder.IsRecent(item.ImageID, recent)
 		}
 		items = append(items, item)
 	}
@@ -262,7 +267,7 @@ func NewHandler(h *Handler) http.Handler {
 			order := httputil.ParseOrderQuery(r, listOrderNewest, listOrderNewest, listOrderRandom, listOrderCaptured)
 			seed := httputil.ParseInt64Query(r, "seed", 0)
 
-			resp, err := listWithOrder(r.Context(), h.DB, h.ModelID, limit, offset, includeNSFW, order, seed)
+			resp, err := listWithOrder(r.Context(), h.DB, h.ModelID, limit, offset, includeNSFW, order, seed, libraryorder.RecentIDs(r)...)
 			if err != nil {
 				httputil.WriteJSONError(w, http.StatusInternalServerError, "query failed")
 				return

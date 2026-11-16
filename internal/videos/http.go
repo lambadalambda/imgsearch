@@ -11,6 +11,7 @@ import (
 	"imgsearch/internal/annotationtext"
 	"imgsearch/internal/httputil"
 	"imgsearch/internal/jobkind"
+	"imgsearch/internal/libraryorder"
 	"imgsearch/internal/mediaops"
 	"imgsearch/internal/nsfwsql"
 	"imgsearch/internal/tagutil"
@@ -23,6 +24,8 @@ type Handler struct {
 }
 
 type VideoItem struct {
+	RandomRank      *int64   `json:"random_rank,omitempty"`
+	Recent          bool     `json:"recent,omitempty"`
 	VideoID         int64    `json:"video_id"`
 	ImageID         int64    `json:"image_id,omitempty"`
 	MediaType       string   `json:"media_type"`
@@ -60,15 +63,14 @@ const (
 	listOrderNewest   = "newest"
 	listOrderRandom   = "random"
 	listOrderCaptured = "captured" // no capture metadata for videos: same as newest
-	randomOrderMask   = int64(2147483647)
 )
 
 func List(ctx context.Context, db *sql.DB, modelID int64, limit int, offset int, includeNSFW bool) (ListResponse, error) {
 	return listWithOrder(ctx, db, modelID, limit, offset, includeNSFW, listOrderNewest, 0)
 }
 
-func listWithOrder(ctx context.Context, db *sql.DB, modelID int64, limit int, offset int, includeNSFW bool, order string, seed int64) (ListResponse, error) {
-	return queryVideos(ctx, db, modelID, limit, offset, includeNSFW, order, seed, 0)
+func listWithOrder(ctx context.Context, db *sql.DB, modelID int64, limit int, offset int, includeNSFW bool, order string, seed int64, recent ...int64) (ListResponse, error) {
+	return queryVideos(ctx, db, modelID, limit, offset, includeNSFW, order, seed, 0, recent...)
 }
 
 // GetItem returns one video in the list shape. It reports sql.ErrNoRows for
@@ -102,7 +104,7 @@ func Update(ctx context.Context, db *sql.DB, modelID int64, videoID int64, patch
 }
 
 // queryVideos lists videos; onlyVideoID > 0 restricts the result to one id.
-func queryVideos(ctx context.Context, db *sql.DB, modelID int64, limit int, offset int, includeNSFW bool, order string, seed int64, onlyVideoID int64) (ListResponse, error) {
+func queryVideos(ctx context.Context, db *sql.DB, modelID int64, limit int, offset int, includeNSFW bool, order string, seed int64, onlyVideoID int64, recent ...int64) (ListResponse, error) {
 	if db == nil {
 		return ListResponse{}, fmt.Errorf("videos database unavailable")
 	}
@@ -118,9 +120,7 @@ func queryVideos(ctx context.Context, db *sql.DB, modelID int64, limit int, offs
 	orderClause := "v.id DESC"
 	args := []any{modelID, jobkind.EmbedImage, modelID, jobkind.TranscribeVideo, modelID, jobkind.AnnotateVideo, includeNSFWInt, onlyVideoID, onlyVideoID}
 	if order == listOrderRandom {
-		seed = seed & randomOrderMask
-		orderClause = "((((v.id * 1103515245 + ?) & 2147483647) | (((v.id * 1103515245 + ?) & 2147483647) >> 16)) * 1103515245 + 12345) & 2147483647 ASC, v.id ASC"
-		args = append(args, seed, seed)
+		orderClause = libraryorder.Clause("v.id", seed, libraryorder.VideoSalt, recent)
 	}
 	args = append(args, limit, offset)
 
@@ -277,6 +277,11 @@ LIMIT ? OFFSET ?
 		item.Description = text.Description
 		item.FullDescription = text.FullDescription
 		item.MediaType = "video"
+		if order == listOrderRandom {
+			rank := libraryorder.Rank(item.VideoID, seed, libraryorder.VideoSalt)
+			item.RandomRank = &rank
+			item.Recent = libraryorder.IsRecent(item.VideoID, recent)
+		}
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -310,7 +315,7 @@ func NewHandler(h *Handler) http.Handler {
 			order := httputil.ParseOrderQuery(r, listOrderNewest, listOrderNewest, listOrderRandom, listOrderCaptured)
 			seed := httputil.ParseInt64Query(r, "seed", 0)
 
-			resp, err := listWithOrder(r.Context(), h.DB, h.ModelID, limit, offset, includeNSFW, order, seed)
+			resp, err := listWithOrder(r.Context(), h.DB, h.ModelID, limit, offset, includeNSFW, order, seed, libraryorder.RecentIDs(r)...)
 			if err != nil {
 				httputil.WriteJSONError(w, http.StatusInternalServerError, "query failed")
 				return

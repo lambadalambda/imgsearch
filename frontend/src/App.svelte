@@ -52,7 +52,7 @@
   import { appendUniquePins, pinFromImage, pinFromSearchResult, pinFromVideo } from "./lib/utils";
   import { hasSearchChrome, resultsCountLabel } from "./lib/searchPresentation";
   import { collectionPresentation } from "./lib/collectionPresentation";
-  import { combineLibraryPins, newLibrarySeed } from "./lib/library";
+  import { combineLibraryPins, newLibrarySeed, readLibraryHistory, recentLibraryIDs, recordLibraryPage, loadLibraryPrefix } from "./lib/library";
   import type { Pin } from "./lib/types";
 
   const PAGE_SIZE = 48;
@@ -82,6 +82,7 @@
   let firstPageLoaded = $state(false);
   let tagCloudStarted = false;
   let libraryRandomSeed = newLibrarySeed();
+  let libraryRecentSnapshot: string[] = [];
   let collectionItemCount = $state(0);
   let loadedCollectionScope = $state("");
   const collectionScope = $derived(`${$mode.collectionId}:${$includeNSFW}:${$collectionEpoch}:${$dataEpoch}`);
@@ -171,6 +172,7 @@
       } else {
         currentOffset = 0;
         libraryRandomSeed = newLibrarySeed();
+        libraryRecentSnapshot = readLibraryHistory();
       }
       failedRequest = null;
       lastPageBump = bump;
@@ -257,12 +259,15 @@
           total = response.total ?? response.results.length;
         } else {
           const seed = sort === "random" ? libraryRandomSeed : undefined;
+          const recentImages = recentLibraryIDs(libraryRecentSnapshot, "image");
+          const recentVideos = recentLibraryIDs(libraryRecentSnapshot, "video");
           if (media === "images") {
             const response = await listImages({
               limit: PAGE_SIZE,
               offset: currentOffset,
               order: sort,
               seed,
+              recentIDs: recentImages,
               includeNSFW: includeNsfw,
               signal: ac.signal,
             });
@@ -274,6 +279,7 @@
               offset: currentOffset,
               order: sort,
               seed,
+              recentIDs: recentVideos,
               includeNSFW: includeNsfw,
               signal: ac.signal,
             });
@@ -282,17 +288,22 @@
           } else {
             const limit = currentOffset + PAGE_SIZE;
             const [imageResponse, videoResponse] = await Promise.all([
-              listImages({ limit, offset: 0, order: sort, seed, includeNSFW: includeNsfw, signal: ac.signal }),
-              listVideos({ limit, offset: 0, order: sort, seed, includeNSFW: includeNsfw, signal: ac.signal }),
+              loadLibraryPrefix(limit, async (limit, offset) => {
+                const page = await listImages({ limit, offset, order: sort, seed, recentIDs: recentImages, includeNSFW: includeNsfw, signal: ac.signal });
+                return { items: page.images.map(pinFromImage), total: page.total };
+              }),
+              loadLibraryPrefix(limit, async (limit, offset) => {
+                const page = await listVideos({ limit, offset, order: sort, seed, recentIDs: recentVideos, includeNSFW: includeNsfw, signal: ac.signal });
+                return { items: page.videos.map(pinFromVideo), total: page.total };
+              }),
             ]);
             const combined = combineLibraryPins(
-              imageResponse.images.map(pinFromImage),
-              videoResponse.videos.map(pinFromVideo),
+              imageResponse.items,
+              videoResponse.items,
               sort,
-              libraryRandomSeed,
             );
             nextPins = combined.slice(currentOffset, currentOffset + PAGE_SIZE);
-            total = (imageResponse.total ?? imageResponse.images.length) + (videoResponse.total ?? videoResponse.videos.length);
+            total = imageResponse.total + videoResponse.total;
           }
         }
 
@@ -310,6 +321,7 @@
             scrollSimilarResultsToTop();
           }
         }
+        if (state.mode === "library") recordLibraryPage(nextPins);
         loadedResultsScope = dataKey;
         canLoadMore = nextPins.length === PAGE_SIZE && currentOffset < total;
         resultsMeta.set({ total, durationMs: performance.now() - start, loading: false });

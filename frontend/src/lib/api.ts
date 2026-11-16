@@ -41,6 +41,7 @@ export interface ListImagesOptions {
   includeNSFW?: boolean;
   order?: "newest" | "random" | "captured";
   seed?: number;
+  recentIDs?: readonly number[];
   signal?: AbortSignal;
 }
 
@@ -53,6 +54,9 @@ export async function listImages(opts: ListImagesOptions = {}): Promise<ImagesPa
   }
   if (opts.seed !== undefined) {
     params.set("seed", String(opts.seed));
+  }
+  if (opts.order === "random" && opts.recentIDs?.length) {
+    params.set("recent_ids", opts.recentIDs.slice(-200).join(","));
   }
   if (opts.includeNSFW) {
     params.set("include_nsfw", "1");
@@ -69,6 +73,9 @@ export async function listVideos(opts: ListImagesOptions = {}): Promise<VideosPa
   }
   if (opts.seed !== undefined) {
     params.set("seed", String(opts.seed));
+  }
+  if (opts.order === "random" && opts.recentIDs?.length) {
+    params.set("recent_ids", opts.recentIDs.slice(-200).join(","));
   }
   if (opts.includeNSFW) {
     params.set("include_nsfw", "1");

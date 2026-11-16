@@ -468,7 +468,7 @@ WHERE id = 2
 
 	h := NewHandler(&Handler{DB: dbConn, ModelID: 1})
 
-	defaultReq := httptest.NewRequest(http.MethodGet, "/api/images?limit=10&offset=0", nil)
+	defaultReq := httptest.NewRequest(http.MethodGet, "/api/images?limit=10&offset=0&order=random&seed=7&recent_ids=1,2", nil)
 	defaultRR := httptest.NewRecorder()
 	h.ServeHTTP(defaultRR, defaultReq)
 
@@ -489,7 +489,7 @@ WHERE id = 2
 		}
 	}
 
-	includeReq := httptest.NewRequest(http.MethodGet, "/api/images?limit=10&offset=0&include_nsfw=1", nil)
+	includeReq := httptest.NewRequest(http.MethodGet, "/api/images?limit=10&offset=0&order=random&seed=7&recent_ids=1,2&include_nsfw=1", nil)
 	includeRR := httptest.NewRecorder()
 	h.ServeHTTP(includeRR, includeReq)
 
@@ -969,5 +969,52 @@ UPDATE images SET description = 'Text.', annotation_updated_at = '2026-09-22 09:
 	}
 	if states[1] != "annotating" || states[2] != "queued" || states[3] != "done" || updated[3] != "2026-09-22 09:00:00" {
 		t.Fatalf("annotation states: %v updated: %v", states, updated)
+	}
+}
+
+func TestRandomRecentOrderAndRanks(t *testing.T) {
+	dbConn := setupImagesDB(t)
+	h := NewHandler(&Handler{DB: dbConn, ModelID: 1})
+	for _, recent := range []string{"1", "1,2", "1,2,3"} {
+		t.Run(recent, func(t *testing.T) {
+			request := func(extra string) []ImageItem {
+				t.Helper()
+				rr := httptest.NewRecorder()
+				h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/images?order=random&seed=7&recent_ids="+recent+"&"+extra, nil))
+				if rr.Code != 200 {
+					t.Fatalf("status %d: %s", rr.Code, rr.Body.String())
+				}
+				var response ListResponse
+				if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil {
+					t.Fatal(err)
+				}
+				if response.Total != 3 {
+					t.Fatalf("total = %d", response.Total)
+				}
+				return response.Images
+			}
+			full := request("limit=20")
+			if len(full) != 3 {
+				t.Fatalf("missing seen fallback: %v", full)
+			}
+			for i, item := range full {
+				if item.RandomRank == nil {
+					t.Fatal("random rank missing")
+				}
+				if item.Recent != strings.Contains(recent, fmt.Sprint(item.ImageID)) {
+					t.Fatalf("wrong recent status: %+v", item)
+				}
+				if i > 0 {
+					prev := full[i-1]
+					if prev.Recent && !item.Recent || prev.Recent == item.Recent && *prev.RandomRank > *item.RandomRank {
+						t.Fatalf("wrong order: %v", full)
+					}
+				}
+			}
+			first, rest := request("limit=1"), request("limit=20&offset=1")
+			if !reflect.DeepEqual(append(first, rest...), full) {
+				t.Fatal("pagination changed order")
+			}
+		})
 	}
 }
