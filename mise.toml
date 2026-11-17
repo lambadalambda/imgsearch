@@ -15,6 +15,10 @@ run = "go test ./..."
 description = "Run the Atelier frontend (Svelte + Tailwind) dev server with API proxy"
 run = "cd frontend && npm install --no-audit --no-fund --silent && npm run dev"
 
+[tasks."build:transcribe"]
+description = "Build the optional transcribe.cpp CLI (Metal by default on Apple Silicon)"
+run = "bash scripts/ensure_transcribe_cpp_build.sh"
+
 [tasks."build:frontend"]
 description = "Build the Atelier frontend into internal/webui/atelier/dist for embed"
 run = "cd frontend && npm install --no-audit --no-fund --silent && npm run build"

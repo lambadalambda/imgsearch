@@ -2,3 +2,6 @@
 	path = deps/llama.cpp
 	url = https://github.com/ggml-org/llama.cpp
 	shallow = true
+[submodule "deps/transcribe.cpp"]
+	path = deps/transcribe.cpp
+	url = https://github.com/handy-computer/transcribe.cpp
