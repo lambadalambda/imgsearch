@@ -46,10 +46,12 @@
 
   /** Any edit invalidates feedback from the previous probe or save. */
   function onEdit(event?: Event) {
-    // Checked/group bindings settle on change, after input. Notifying the store
-    // during input would re-render the checkbox with its previous value.
-    if (event?.type === "input" && event.target instanceof HTMLInputElement &&
-      (event.target.type === "checkbox" || event.target.type === "radio")) return;
+    // Select and checked/group bindings settle on change, after input. Updating
+    // the store during input can restore the old value before change arrives.
+    if (event?.type === "input" &&
+      (event.target instanceof HTMLSelectElement ||
+        (event.target instanceof HTMLInputElement &&
+          (event.target.type === "checkbox" || event.target.type === "radio")))) return;
     editVersion += 1;
     testResult = null;
     $settingsDraft.saveNotice = "";

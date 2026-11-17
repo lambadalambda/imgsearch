@@ -49,6 +49,19 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
     assert.equal(await transcription.locator("option").count(), initialSettings.transcription_models.length);
     assert.match(await transcription.locator('option[value="parakeet-unified-en-0.6b"]').innerText(), /731 MB/);
     assert.match(await page.locator("#settings-transcription-help").innerText(), /CLI setup/i);
+    // Native pickers can deliver input before the later change event.
+    const nativeSelect = async (control, value) => {
+      await control.evaluate((el, value) => {
+        el.value = value;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }, value);
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      await control.dispatchEvent("change");
+      assert.equal(await control.inputValue(), value, "native picker retains selection between input and change");
+    };
+    await nativeSelect(transcription, "parakeet-unified-en-0.6b");
+    await nativeSelect(variant, "26b");
+    await page.getByRole("button", { name: "Discard changes", exact: true }).click();
     assert.equal(await videoMode.isDisabled(), true, "native retains the frame-description path");
     assert.match(await page.locator("#settings-video-help").innerText(), /timestamp/i);
     assert.match(await page.locator("#settings-frame-count-help").innerText(), /new uploads/i);
@@ -99,7 +112,7 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
     await page.locator("[data-settings-model]").fill("draft-model");
     await page.locator("[data-settings-timeout]").fill("240");
     await page.locator("[data-settings-concurrency]").fill("4");
-    await videoMode.selectOption("direct_frames");
+    await nativeSelect(videoMode, "direct_frames");
     await transcription.selectOption("parakeet-unified-en-0.6b");
     await frameCount.fill("10");
     await page.locator("#settings-output-image").fill("2048");

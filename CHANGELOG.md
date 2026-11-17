@@ -3,6 +3,7 @@
 All notable changes to this project are tracked in this file.
 
 ## Unreleased
+- fix(settings): keep native picker selections instead of restoring the previous value between input and change events. This fixes transcription model changes that stayed on Parakeet ONNX.
 - feat(transcription): add an optional pinned transcribe.cpp CLI, on-demand Q8_0 GGUF models, and a Settings selector for all 74 ASR models in the pinned upstream catalog (including Parakeet Unified), or the existing Parakeet ONNX setup. Model changes apply to subsequent jobs without replacing existing transcripts; unavailable runtimes pause transcript work.
 - feat(search): add Images only / Videos only to text search using the existing Media selector. Apply the restriction before the response limit, keep relevance ordering, and clear stale results when the selection changes.
 - fix(search): keep text-search candidate counts the same with NSFW shown or hidden, so repeated video-frame matches do not leave the shown-NSFW results short.
