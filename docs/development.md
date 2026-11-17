@@ -59,6 +59,12 @@ Optional native tuning env vars for `mise run serve`:
 - `LLAMA_NATIVE_IMAGE_MAX_SIDE` default `384`
 - `LLAMA_NATIVE_IMAGE_MAX_TOKENS` default `0`
 
+Native task scripts:
+- `scripts/native_defaults.sh` holds the shared WeMM, Qwen 8B, and Gemma presets. `scripts/native_serve.sh <preset> <mode>` runs serve modes; `scripts/native_test.sh <action> <preset>` runs integration tests and benchmarks. Run them from the repository root. Extra arguments go to the server or `go test`.
+- Existing environment overrides still apply. Unset or empty values use the preset defaults. Serve tasks leave prompt-format selection to the app; test and benchmark tasks export `wemm` or `qwen3vl` for the test helpers.
+- Serve and embedding test/benchmark tasks default to image max side `384`. The startup health check (`serve:smoke`, `scripts/smoke_serve.sh`) keeps its separate default of `512`. Both accept `LLAMA_NATIVE_IMAGE_MAX_SIDE`. The Gemma annotation benchmark defaults to `1024` through `LLAMA_NATIVE_GEMMA_IMAGE_MAX_SIDE`.
+- `scripts/mise_serve_tasks_test.sh` (also in `mise run test:scripts`) uses Python 3.11+ and stub commands to check native task arguments and environment values. It needs no models, native libraries, or running server.
+
 Reset local database files:
 - `mise run reset-db`
 

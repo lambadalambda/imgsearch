@@ -6,7 +6,7 @@ P3
 
 ## Status
 
-Open.
+Completed.
 
 ## Summary
 
@@ -26,11 +26,11 @@ Native serve, worker, test, and benchmark tasks repeat long model/runtime flag b
 
 ## Acceptance Criteria
 
-- [ ] Introduce shared scripts for native serve mode and native test/bench presets.
-- [ ] Keep `mise.toml` tasks short and declarative.
-- [ ] Preserve existing environment override behavior.
-- [ ] Align or explicitly document image max side defaults across tasks and docs.
-- [ ] Add a smoke check that exercises the shared script path.
+- [x] Introduce shared scripts for native serve mode and native test/bench presets.
+- [x] Keep `mise.toml` tasks short and declarative.
+- [x] Preserve existing environment override behavior.
+- [x] Align or explicitly document image max side defaults across tasks and docs.
+- [x] Add a smoke check that exercises the shared script path.
 
 ## Related Files
 
@@ -38,3 +38,7 @@ Native serve, worker, test, and benchmark tasks repeat long model/runtime flag b
 - `scripts/`
 - `docs/development.md`
 - `scripts/smoke_serve.sh`
+
+## Resolution
+
+Shared defaults, serve and test/benchmark scripts replace ten repeated task commands. Offline argument tests run every task with stub commands and verify defaults, overrides, setup order and build failures. Script tests pass. Image-size default differences are documented. Real model startup and benchmarks were not run for this extraction.
