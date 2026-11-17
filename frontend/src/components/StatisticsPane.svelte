@@ -83,6 +83,7 @@
       </p>
     </article>
 
+    <p class="text-sm text-muted-2">Complete means this processing step finished, not that every library step is complete.</p>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       {#each cards as card (card.kind)}
         <article id={`health-${card.kind}`} data-health-kind={card.kind} class="min-w-0 rounded-card border border-line bg-surface shadow-card p-4 sm:p-5">
@@ -98,7 +99,7 @@
             <span>{card.processing === undefined ? "Unknown" : formatCount(card.processing)} Processing</span>
             <span class:text-bad={card.failed > 0}>{formatCount(card.failed)} Failed</span>
           </div>
-          <p class="mt-2 text-xs text-muted-2">{card.note}</p>
+          {#if card.note}<p class="mt-2 text-xs text-muted-2">{card.note}</p>{/if}
           {#if card.capability === "disabled" || card.capability === "unconfigured"}
             <p class="mt-3 text-sm text-muted-2">{card.capability === "disabled" ? "Processing is switched off in this server." : "No processing backend is configured in this server."} Existing counts are historical; remaining media is not necessarily waiting for work.</p>
           {:else if card.missing > 0}

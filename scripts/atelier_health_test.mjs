@@ -104,6 +104,7 @@ export async function healthChecks(browser, baseURL) {
         await page.goto(`${baseURL}/?view=stats`);
         const transcription = page.locator('[data-health-kind="transcribe_video"]');
         await transcription.waitFor();
+        assert.equal(await page.getByText("Complete means this processing step finished, not that every library step is complete.", { exact: true }).count(), 1, "one shared completion explanation");
         const label = { disabled: "Disabled", unconfigured: "Not configured", unknown: "Worker configuration unknown", configured: "Configured" }[state];
         await transcription.getByText(label, { exact: true }).waitFor();
         const retry = transcription.getByRole("button", { name: "Retry failed transcription" });

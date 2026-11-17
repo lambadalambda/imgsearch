@@ -27,7 +27,7 @@ export function healthCards(stats: StatsResponse) {
       canRetry: !!stats.capabilities && (definition.capability === "configured" || definition.capability === "unknown"),
       note: definition.kind === "transcribe_video"
         ? `${stats.video_transcription_empty ?? 0} completed without recognized speech. Stored empty transcripts cannot distinguish no audio from no recognized speech.`
-        : "Complete means this processing step finished, not that every library step is complete.",
+        : "",
     };
   });
 }
