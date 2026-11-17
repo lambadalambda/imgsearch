@@ -25,3 +25,7 @@ Text search fetches at most 200 nearest image-vector candidates from the whole l
 `internal/search/http.go:152–195`. Source-confirmed candidate-window limitation. The live coffee search and Videos only switch worked; this issue concerns candidate recall, not that dropdown or filter predicate.
 
 Found in [the application quality audit](../../docs/reviews/2026-11-17-app-quality-audit.md).
+
+## Resolution
+
+Candidate retrieval widens until enough eligible results are found or the index ends. Enrichment splits SQL IDs into bounded chunks. Search tests pass for media/tag matches beyond 200 candidates and a 33,001-candidate missing-tag query.

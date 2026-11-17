@@ -158,40 +158,51 @@ func (h *Handler) handleTextSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	indexDebug := vectorindex.SearchDebug{}
 	searchCtx := vectorindex.WithSearchDebug(r.Context(), &indexDebug)
-	hits, err := h.Index.Search(searchCtx, h.ModelID, vec, searchLimit)
-	if err != nil {
-		httputil.WriteJSONError(w, http.StatusInternalServerError, "search failed")
-		return
-	}
-
-	frameResults, err := h.enrich(r.Context(), hits, includeNSFW)
-	if err != nil {
-		httputil.WriteJSONError(w, http.StatusInternalServerError, "result enrich failed")
-		return
-	}
-	if media == "images" || media == "videos" {
-		filtered := frameResults[:0]
-		for _, result := range frameResults {
-			if (media == "images" && result.MediaType == "image") || (media == "videos" && result.MediaType == "video") {
-				filtered = append(filtered, result)
-			}
-		}
-		frameResults = filtered
-	}
 	var transcriptResults []SearchResult
 	if media != "images" {
-		transcriptResults, err = h.searchTranscriptEmbeddings(r.Context(), vec, searchLimit, includeNSFW)
+		// This path already scans and ranks every transcript. Read it once and
+		// filter before merging, not once for each expanding image window.
+		transcriptResults, err = h.searchTranscriptEmbeddings(r.Context(), vec, 0, includeNSFW)
 		if err != nil {
 			httputil.WriteJSONError(w, http.StatusInternalServerError, "transcript search failed")
 			return
 		}
+		if len(tagFilters) > 0 {
+			transcriptResults = filterResultsByTags(transcriptResults, tagFilters, tagMatchAll)
+		}
 	}
-	results := mergeResults(frameResults, transcriptResults, searchLimit)
-	if len(tagFilters) > 0 {
-		results = filterResultsByTags(results, tagFilters, tagMatchAll)
-	}
-	if len(results) > limit {
-		results = results[:limit]
+	var results []SearchResult
+	for {
+		hits, err := h.Index.Search(searchCtx, h.ModelID, vec, searchLimit)
+		if err != nil {
+			httputil.WriteJSONError(w, http.StatusInternalServerError, "search failed")
+			return
+		}
+
+		frameResults, err := h.enrich(r.Context(), hits, includeNSFW)
+		if err != nil {
+			httputil.WriteJSONError(w, http.StatusInternalServerError, "result enrich failed")
+			return
+		}
+		if media == "images" || media == "videos" {
+			filtered := frameResults[:0]
+			for _, result := range frameResults {
+				if (media == "images" && result.MediaType == "image") || (media == "videos" && result.MediaType == "video") {
+					filtered = append(filtered, result)
+				}
+			}
+			frameResults = filtered
+		}
+		if len(tagFilters) > 0 {
+			frameResults = filterResultsByTags(frameResults, tagFilters, tagMatchAll)
+		}
+		results = mergeResults(frameResults, transcriptResults, limit)
+		if len(hits) < searchLimit || (len(results) >= limit && hits[len(hits)-1].Distance >= results[len(results)-1].Distance) {
+			break
+		}
+		// Widen after visibility, media, tag and per-video collapse remove hits.
+		// A short eligible page is not evidence that the index has no more matches.
+		searchLimit *= 2
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, SearchResponse{Results: results, Total: int64(len(results)), Debug: buildSearchDebugResponse(start, indexDebug)})
@@ -908,6 +919,23 @@ func (h *Handler) handleTagCloud(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) enrich(ctx context.Context, hits []vectorindex.SearchHit, includeNSFW bool) ([]SearchResult, error) {
+	// Stay below SQLite's host-parameter limit, including older 999-variable builds.
+	const chunkSize = 500
+	if len(hits) <= chunkSize {
+		return h.enrichChunk(ctx, hits, includeNSFW)
+	}
+	var results []SearchResult
+	for start := 0; start < len(hits); start += chunkSize {
+		chunk, err := h.enrichChunk(ctx, hits[start:min(start+chunkSize, len(hits))], includeNSFW)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, chunk...)
+	}
+	return mergeResults(results, nil, len(results)), nil
+}
+
+func (h *Handler) enrichChunk(ctx context.Context, hits []vectorindex.SearchHit, includeNSFW bool) ([]SearchResult, error) {
 	if len(hits) == 0 {
 		return []SearchResult{}, nil
 	}
@@ -1568,7 +1596,7 @@ WHERE vte.model_id = ?
 		}
 		return results[i].Distance < results[j].Distance
 	})
-	if len(results) > limit {
+	if limit > 0 && len(results) > limit {
 		results = results[:limit]
 	}
 	return results, nil
