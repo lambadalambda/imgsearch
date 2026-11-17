@@ -170,3 +170,5 @@
 - [x] [Deploy folder/batch uploads to the home instance](issues/deploy-folder-batch-uploads.md)
 - [x] [Recover the worker from a connection stuck in an aborted SQLite transaction](issues/worker-stuck-transaction-recovery.md)
 - [x] [Mix random library order and deprioritize recent items](issues/mix-random-library-and-deprioritize-recent.md)
+
+- [x] [Use the upstream transcription model catalog and deploy it](issues/use-upstream-transcription-catalog.md)

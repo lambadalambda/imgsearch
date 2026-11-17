@@ -54,5 +54,3 @@
 
 - [ ] [Watch Ovis-Embedding-Omni-3B for audio embeddings](issues/watch-ovis-omni-audio-embeddings.md)
 - [ ] [Investigate mtmd vision embedding gap against transformers](issues/investigate-mtmd-vision-reference-gap.md)
-
-- [ ] [Use the upstream transcription model catalog and deploy it](issues/use-upstream-transcription-catalog.md)
