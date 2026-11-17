@@ -24,3 +24,7 @@ The shared parser accepts `{}`, `null`, and JSON error objects as successful emp
 `internal/annotation/parse.go:27–48`; `internal/worker/queue.go:1108–1124,1157–1173`. A temporary Go overlay test reproduced all three accepted empty outputs. Image/video metadata replacement paths were reviewed in source; no end-to-end metadata-loss reproduction or production reannotation was performed.
 
 Found in [the application quality audit](../../docs/reviews/2026-11-17-app-quality-audit.md).
+
+## Resolution
+
+Shared and native generation validation reject empty/error-only output. Parser, native retry and worker tests pass, including preservation of image/video metadata, manual edits and replacement state.

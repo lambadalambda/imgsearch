@@ -29,7 +29,11 @@ func Parse(raw string) (Response, error) {
 	if err := DecodeJSONObject(raw, &r); err != nil {
 		return Response{}, err
 	}
-	return Normalize(r), nil
+	r = Normalize(r)
+	if r.Title == "" && r.Summary == "" && r.FullDescription == "" {
+		return Response{}, fmt.Errorf("annotation has no usable text")
+	}
+	return r, nil
 }
 
 // DecodeJSONObject unmarshals raw model output into out, first as-is (after

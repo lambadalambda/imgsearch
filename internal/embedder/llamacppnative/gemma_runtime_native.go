@@ -497,21 +497,19 @@ func describeAndTagImageWithGenerator(req annotation.Request, generate func(atte
 		return annotation.Response{}, "", err
 	}
 
-	var result annotation.Response
-	if err := annotation.DecodeJSONObject(raw, &result); err != nil {
+	result, err := annotation.Parse(raw)
+	if err != nil {
 		retryRaw, retryErr := generate("retry", req.RetrySystemPrompt, req.RetryUserPrompt, req.JSONSchema, req.RetryMaxTokens)
 		if retryErr != nil {
 			return annotation.Response{}, raw, fmt.Errorf("%v; retry failed: %w", err, retryErr)
 		}
-		var retryResult annotation.Response
-		if retryDecodeErr := annotation.DecodeJSONObject(retryRaw, &retryResult); retryDecodeErr != nil {
-			return annotation.Response{}, retryRaw, fmt.Errorf("%v; retry decode failed: %w", err, retryDecodeErr)
+		retryResult, retryParseErr := annotation.Parse(retryRaw)
+		if retryParseErr != nil {
+			return annotation.Response{}, retryRaw, fmt.Errorf("%v; retry parse failed: %w", err, retryParseErr)
 		}
 		result = retryResult
 		raw = retryRaw
 	}
-
-	result = annotation.Normalize(result)
 
 	return result, raw, nil
 }

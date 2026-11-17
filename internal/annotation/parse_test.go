@@ -137,3 +137,23 @@ func TestExtractJSONObjectHandlesBracesInsideStrings(t *testing.T) {
 		t.Fatal("expected no object")
 	}
 }
+
+func TestParseRejectsEmptyAnnotations(t *testing.T) {
+	for _, raw := range []string{`{}`, `null`, `{"error":"model unavailable"}`, `{"title":"  ","summary":"\n","description":" ","tags":["tag"],"is_nsfw":true}`} {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := Parse(raw); err == nil {
+				t.Fatalf("accepted unusable annotation: %s", raw)
+			}
+		})
+	}
+}
+
+func TestParseKeepsLegacyDescriptionFallback(t *testing.T) {
+	got, err := Parse(`{"description":" A legacy description. ","tags":["Legacy"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "A legacy description." || got.Summary != got.Title || got.Description != got.Title || got.FullDescription != got.Title || len(got.Tags) != 1 || got.Tags[0] != "legacy" {
+		t.Fatalf("legacy annotation: %+v", got)
+	}
+}
