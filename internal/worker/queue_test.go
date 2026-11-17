@@ -1217,6 +1217,7 @@ VALUES ('embed_image', ?, ?, 'pending')
 
 func TestClaimBatchClaimsUpToLimitJobsOfSameKind(t *testing.T) {
 	q, _ := setupMultiImageQueue(t, 5)
+	q.Embedder = &fakeBatchEmbedder{vec: []float32{1, 2, 3, 4}}
 
 	jobs, err := q.claimBatch(context.Background(), "worker-1", 3)
 	if err != nil {
@@ -1237,6 +1238,7 @@ func TestClaimBatchClaimsUpToLimitJobsOfSameKind(t *testing.T) {
 
 func TestClaimBatchReturnsFewerWhenNotEnoughEligible(t *testing.T) {
 	q, _ := setupMultiImageQueue(t, 2)
+	q.Embedder = &fakeBatchEmbedder{vec: []float32{1, 2, 3, 4}}
 
 	jobs, err := q.claimBatch(context.Background(), "worker-1", 5)
 	if err != nil {
@@ -1249,6 +1251,7 @@ func TestClaimBatchReturnsFewerWhenNotEnoughEligible(t *testing.T) {
 
 func TestClaimBatchReturnsEmptyWhenNoEligibleJobs(t *testing.T) {
 	q, _ := setupMultiImageQueue(t, 2)
+	q.Embedder = &fakeBatchEmbedder{vec: []float32{1, 2, 3, 4}}
 
 	_, _ = q.claimBatch(context.Background(), "worker-1", 10)
 
@@ -1263,6 +1266,7 @@ func TestClaimBatchReturnsEmptyWhenNoEligibleJobs(t *testing.T) {
 
 func TestClaimBatchAllLeasedWithSameOwner(t *testing.T) {
 	q, sqlDB := setupMultiImageQueue(t, 3)
+	q.Embedder = &fakeBatchEmbedder{vec: []float32{1, 2, 3, 4}}
 
 	jobs, err := q.claimBatch(context.Background(), "batch-worker", 3)
 	if err != nil {
@@ -1289,6 +1293,7 @@ func TestClaimBatchAllLeasedWithSameOwner(t *testing.T) {
 
 func TestProcessBatchDefaultsOwnerBeforeClaiming(t *testing.T) {
 	q, sqlDB := setupMultiImageQueue(t, 2)
+	q.Embedder = &fakeBatchEmbedder{vec: []float32{1, 2, 3, 4}}
 	if _, err := sqlDB.Exec(`
 CREATE TRIGGER require_default_batch_owner
 BEFORE UPDATE ON index_jobs
@@ -1311,6 +1316,7 @@ END;
 
 func TestClaimBatchReturnsOnlyJobsLeasedByOwner(t *testing.T) {
 	q, sqlDB := setupMultiImageQueue(t, 3)
+	q.Embedder = &fakeBatchEmbedder{vec: []float32{1, 2, 3, 4}}
 
 	if _, err := sqlDB.Exec(`
 CREATE TRIGGER ignore_second_job_batch_claim
@@ -1348,6 +1354,7 @@ END;
 
 func TestClaimBatchSkipsExpiredLeasesAndPendingOnly(t *testing.T) {
 	q, sqlDB := setupMultiImageQueue(t, 4)
+	q.Embedder = &fakeBatchEmbedder{vec: []float32{1, 2, 3, 4}}
 
 	if _, err := sqlDB.Exec(`UPDATE index_jobs SET state = 'leased', leased_until = datetime('now', '-1 minute') WHERE image_id = 1`); err != nil {
 		t.Fatalf("expire lease: %v", err)
@@ -1367,6 +1374,7 @@ func TestClaimBatchSkipsExpiredLeasesAndPendingOnly(t *testing.T) {
 
 func TestClaimBatchWithAnnotatorClaimsEmbedFirst(t *testing.T) {
 	q, sqlDB := setupMultiImageQueue(t, 3)
+	q.Embedder = &fakeBatchEmbedder{vec: []float32{1, 2, 3, 4}}
 	if _, err := sqlDB.Exec(`UPDATE index_jobs SET state = 'done' WHERE image_id = 1`); err != nil {
 		t.Fatalf("mark done: %v", err)
 	}
@@ -1409,8 +1417,8 @@ VALUES (?, 1, 1, 'pending'), (?, 2, 1, 'pending')
 	if err != nil {
 		t.Fatalf("claim batch: %v", err)
 	}
-	if len(jobs) != 2 {
-		t.Fatalf("expected 2 annotate jobs, got %d", len(jobs))
+	if len(jobs) != 1 {
+		t.Fatalf("expected 1 immediately runnable annotate job, got %d", len(jobs))
 	}
 	for _, job := range jobs {
 		if job.Kind != jobkind.AnnotateImage {
@@ -1421,6 +1429,7 @@ VALUES (?, 1, 1, 'pending'), (?, 2, 1, 'pending')
 
 func TestProcessBatchProcessesMultipleJobs(t *testing.T) {
 	q, sqlDB := setupMultiImageQueue(t, 5)
+	q.Embedder = &fakeBatchEmbedder{vec: []float32{1, 2, 3, 4}}
 
 	count, err := q.ProcessBatch(context.Background(), "worker-1", 3)
 	if err != nil {
@@ -1489,7 +1498,7 @@ VALUES (2, 'annotate_image', 1, 1, 'pending')
 	}
 }
 
-func TestProcessBatchDrainsAnnotateImageJobsWhenEmbedsDone(t *testing.T) {
+func TestProcessBatchClaimsOneAnnotateImageJobWhenEmbedsDone(t *testing.T) {
 	q, sqlDB := setupMultiImageQueue(t, 2)
 	if _, err := sqlDB.Exec(`UPDATE index_jobs SET state = 'done' WHERE kind = ?`, jobkind.EmbedImage); err != nil {
 		t.Fatalf("mark embed jobs done: %v", err)
@@ -1506,16 +1515,16 @@ VALUES (?, 1, 1, 'pending'), (?, 2, 1, 'pending')
 	if err != nil {
 		t.Fatalf("process batch: %v", err)
 	}
-	if count != 2 {
-		t.Fatalf("expected 2 processed annotate jobs, got %d", count)
+	if count != 1 {
+		t.Fatalf("expected 1 processed annotate job, got %d", count)
 	}
 
 	var pending int
 	if err := sqlDB.QueryRow(`SELECT COUNT(*) FROM index_jobs WHERE kind = ? AND state = 'pending'`, jobkind.AnnotateImage).Scan(&pending); err != nil {
 		t.Fatalf("count pending annotate jobs: %v", err)
 	}
-	if pending != 0 {
-		t.Fatalf("expected no pending annotate jobs, got %d", pending)
+	if pending != 1 {
+		t.Fatalf("expected 1 unclaimed annotate job, got %d", pending)
 	}
 }
 
@@ -1573,6 +1582,7 @@ func TestProcessBatchReturnsZeroWhenEmpty(t *testing.T) {
 
 func TestProcessBatchContinuesOnSingleJobFailure(t *testing.T) {
 	q, sqlDB := setupMultiImageQueue(t, 3)
+	q.Embedder = &fakeBatchEmbedder{vec: []float32{1, 2, 3, 4}}
 
 	if _, err := sqlDB.Exec(`DELETE FROM image_embeddings WHERE image_id = 2`); err != nil {
 		t.Fatalf("cleanup: %v", err)

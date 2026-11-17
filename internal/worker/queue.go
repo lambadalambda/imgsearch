@@ -211,7 +211,8 @@ func (q *Queue) commitTx(tx *sql.Tx) error {
 
 func (q *Queue) claimBatch(ctx context.Context, owner string, limit int) ([]claimedJob, error) {
 	limit = max(1, limit)
-	return q.claimBatchWithLimits(ctx, owner, claimLimits{batchSize: limit, annotationSlots: limit})
+	// ProcessBatch runs annotations sequentially; only the dispatcher has parallel slots.
+	return q.claimBatchWithLimits(ctx, owner, claimLimits{batchSize: limit, annotationSlots: 1})
 }
 
 type claimLimits struct {
@@ -305,8 +306,15 @@ LIMIT ?
 		_ = tx.Rollback()
 		return nil, nil
 	}
-	if isAnnotationKind(chosenKind) {
+	switch {
+	case isAnnotationKind(chosenKind):
 		limit = annotationSlots
+	case chosenKind == jobkind.EmbedImage:
+		if _, ok := q.Embedder.(embedder.BatchImageEmbedder); !ok {
+			limit = 1
+		}
+	default:
+		limit = 1
 	}
 	var filtered []idKind
 	for _, c := range candidates {
