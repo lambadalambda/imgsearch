@@ -10,7 +10,7 @@ export interface AppMode {
 }
 
 /** Parse a location search string (with or without the leading "?") into a view. */
-export function parseSearch(search: string): AppMode {
+export function parseSearch(search: string, hasQueryImage = false): AppMode {
   const params = new URLSearchParams(search);
   if (params.get("view") === "stats") {
     return { mode: "stats" };
@@ -21,8 +21,10 @@ export function parseSearch(search: string): AppMode {
   if (params.get("view") === "duplicates") {
     return { mode: "duplicates" };
   }
-  // "byimage" is deliberately not restored from the URL: the query image
-  // lives only in memory, so a reload lands on the library.
+  // Only in-session history can supply the query file. Reloads use the default.
+  if (params.get("view") === "byimage") {
+    return { mode: hasQueryImage ? "byimage" : "library" };
+  }
   if (params.get("view") === "collections") return { mode: "collections" };
   if (params.get("view") === "collection") {
     const id = Number(params.get("collection_id"));

@@ -6,22 +6,27 @@ export type { AppMode, ViewMode } from "./urlState";
 export type LibrarySort = "random" | "newest" | "captured";
 export type LibraryMedia = "all" | "images" | "videos";
 
-function readURL(): AppMode {
+function readURL(hasQueryImage = false): AppMode {
   if (typeof window === "undefined") return { mode: "library" };
-  return parseSearch(window.location.search);
+  return parseSearch(window.location.search, hasQueryImage);
 }
 
 function writeURL(state: AppMode, replace: boolean): void {
   if (typeof window === "undefined") return;
   const targetSearch = searchFor(state);
+  // Blob URLs identify the retained file across entries without storing blobs
+  // in history. They also cannot match a new file after a reload.
+  const queryImageKey = state.mode === "byimage" ? get(queryImage)?.previewUrl : undefined;
+  const historyState = queryImageKey ? { queryImageKey } : null;
   // Re-asserting the current view (e.g. re-submitting the same search) must
   // not pile up duplicate history entries.
-  if (window.location.search === targetSearch) return;
+  if (window.location.search === targetSearch
+    && window.history.state?.queryImageKey === queryImageKey) return;
   const url = targetSearch || window.location.pathname;
   if (replace) {
-    window.history.replaceState(null, "", url);
+    window.history.replaceState(historyState, "", url);
   } else {
-    window.history.pushState(null, "", url);
+    window.history.pushState(historyState, "", url);
   }
 }
 
@@ -44,7 +49,8 @@ if (typeof window !== "undefined") {
   window.addEventListener("popstate", () => {
     restoringFromHistory = true;
     try {
-      mode.set(readURL());
+      const image = get(queryImage);
+      mode.set(readURL(!!image && image.previewUrl === window.history.state?.queryImageKey));
     } finally {
       restoringFromHistory = false;
     }
@@ -232,6 +238,14 @@ export const dataEpoch = writable<number>(0);
 
 export function bumpDataEpoch(): void {
   dataEpoch.update((n) => n + 1);
+}
+
+/** Deletion shifts offsets and changes totals and collection membership.
+ * A new data scope makes App replace results from offset zero, not append.
+ */
+export function invalidateResultsAfterDeletion(): void {
+  refreshCollections();
+  bumpDataEpoch();
 }
 
 /** Whether the in-app Upload modal is open. */

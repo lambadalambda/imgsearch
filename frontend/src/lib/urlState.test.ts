@@ -40,6 +40,10 @@ describe("searchFor", () => {
     expect(searchFor({ mode: "byimage" })).toBe("?view=byimage");
     expect(parseSearch("?view=byimage")).toEqual({ mode: "library" });
   });
+  it("restores image search only when its in-session file is available", () => {
+    expect(parseSearch("?view=byimage", true)).toEqual({ mode: "byimage" });
+    expect(parseSearch("?view=byimage", false)).toEqual({ mode: "library" });
+  });
   it("falls back to the library for incomplete views", () => {
     expect(searchFor({ mode: "search" })).toBe("");
     expect(searchFor({ mode: "tag", tags: [] })).toBe("");

@@ -19,7 +19,7 @@ describe("newLibrarySeed", () => {
 });
 
 describe("combineLibraryPins", () => {
-  it("sorts newest first with a stable key tie-break", () => {
+  it("sorts newest first with stable media-type and numeric ID ties", () => {
     const out = combineLibraryPins(
       [pin("image:1", "2026-01-01T00:00:00Z"), pin("image:2", "2026-03-01T00:00:00Z")],
       [pin("video:1", "2026-02-01T00:00:00Z"), pin("video:2", "2026-03-01T00:00:00Z")],
@@ -34,6 +34,17 @@ describe("combineLibraryPins", () => {
       "captured",
     );
     expect(out.map((p) => p.key)).toEqual(["image:2", "video:1", "image:1"]);
+  });
+  it.each(["newest", "captured"] as const)("keeps numeric-ID pagination prefixes for %s", (sort) => {
+    const timestamp = "2026-03-01 00:00:00";
+    const images = Array.from({ length: 110 }, (_, i) => pin(`image:${110 - i}`, timestamp));
+    // Videos have no captured_at; Date taken uses their upload time.
+    const videos = [pin("video:10", timestamp), pin("video:9", timestamp)];
+    const full = combineLibraryPins(images, videos, sort);
+    expect(full.filter(p => p.mediaType === "image").map(p => p.imageId)).toEqual(images.map(p => p.imageId));
+    const pages = [48, 96, 144].flatMap((n) =>
+      combineLibraryPins(images.slice(0, n), videos.slice(0, n), sort).slice(n - 48, n));
+    expect(pages).toEqual(full);
   });
   it("merges backend ranks, keeps pagination prefixes, and puts recent items last", () => {
     const ranked = (key: string, randomRank: number, recent = false) => ({ ...pin(key), randomRank, recent });

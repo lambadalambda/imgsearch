@@ -20,16 +20,24 @@ function parseTime(value: string | undefined): number {
   return Date.parse(value.includes("T") ? value : value.replace(" ", "T") + "Z") || 0;
 }
 
-/** Newest first by created_at, then by key for a stable tie-break. */
-export function compareRecentPins(left: Pin, right: Pin): number {
-  return parseTime(right.createdAt) - parseTime(left.createdAt) || right.key.localeCompare(left.key);
+/** Keep each API prefix in numeric ID order on equal timestamps.
+ * Media type breaks cross-table ties (IDs belong to separate sequences).
+ */
+function comparePinIDs(left: Pin, right: Pin): number {
+  return right.mediaType.localeCompare(left.mediaType)
+    || (right.videoId ?? right.imageId) - (left.videoId ?? left.imageId);
 }
 
-/** Latest capture first, falling back to the upload time, then by key. */
+/** Newest first by created_at, then by numeric media ID. */
+export function compareRecentPins(left: Pin, right: Pin): number {
+  return parseTime(right.createdAt) - parseTime(left.createdAt) || comparePinIDs(left, right);
+}
+
+/** Latest capture first, falling back to the upload time, then by numeric media ID. */
 export function compareCapturedPins(left: Pin, right: Pin): number {
   const l = parseTime(left.capturedAt) || parseTime(left.createdAt);
   const r = parseTime(right.capturedAt) || parseTime(right.createdAt);
-  return r - l || right.key.localeCompare(left.key);
+  return r - l || comparePinIDs(left, right);
 }
 
 /** Merge backend-ordered prefixes using the same recent/rank/ID order.

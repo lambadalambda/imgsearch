@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import { createMediaActions } from "./mediaActions";
-import { collectionEpoch, lightboxPin, pins } from "./stores";
+import { collectionEpoch, dataEpoch, lightboxPin, pins } from "./stores";
 import { pinFromImage, pinFromVideo } from "./utils";
 
 const image = { image_id: 123, original_name: "cat.jpg", storage_path: "cat.jpg", mime_type: "image/jpeg", width: 100, height: 100, index_state: "done" };
@@ -20,8 +20,10 @@ describe("collection invalidation after media deletion", () => {
     pins.set([pin]);
     lightboxPin.set(pin);
     const epoch = get(collectionEpoch);
+    const data = get(dataEpoch);
     expect(await createMediaActions().remove(pin)).toBe(true);
     expect(get(collectionEpoch)).toBe(epoch + 1);
+    expect(get(dataEpoch)).toBe(data + 1);
     expect(get(pins)).toEqual([]);
     expect(get(lightboxPin)).toBeNull();
   });
@@ -31,8 +33,10 @@ describe("collection invalidation after media deletion", () => {
     const pin = pinFromImage(image);
     pins.set([pin]);
     const epoch = get(collectionEpoch);
+    const data = get(dataEpoch);
     expect(await createMediaActions().remove(pin)).toBe(false);
     expect(get(collectionEpoch)).toBe(epoch);
+    expect(get(dataEpoch)).toBe(data);
     expect(get(pins)).toEqual([pin]);
   });
 });

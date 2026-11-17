@@ -25,3 +25,7 @@ Three result-state defects remain: deleting a displayed item does not invalidate
 `frontend/src/lib/mediaActions.ts:91–99`; `App.svelte:224–320`; `lib/library.ts:23–32`; `lib/stores.ts:43–47,96–110`; `lib/urlState.ts:24–25`. A direct probe using the current merge helper repeated IDs 55/54/53/100 and missed 9/8/7/6 from the first 96 equal-timestamp records. Other scenarios are source-confirmed, not exercised through live deletion/upload.
 
 Found in [the application quality audit](../../docs/reviews/2026-11-17-app-quality-audit.md).
+
+## Resolution
+
+Deletion resets and reloads the active result scope and collections. Backend timestamp/ID order matches mixed merges. Unit, API and browser tests cover pagination boundaries and retained/replaced image-query history.
