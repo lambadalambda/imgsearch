@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"imgsearch/internal/annotation"
+	"imgsearch/internal/transcribe/catalog"
 )
 
 const (
@@ -129,10 +130,9 @@ func (s AnnotationSettings) Validate() error {
 	if err := s.Normalized().validateVideo(); err != nil {
 		return err
 	}
-	switch s.Normalized().TranscriptionModel {
-	case DefaultTranscriptionModel, "whisper-tiny", "whisper-small", "parakeet-tdt-0.6b-v3", "qwen3-asr-0.6b":
-	default:
-		return fmt.Errorf("transcription_model must be one of parakeet-onnx, whisper-tiny, whisper-small, parakeet-tdt-0.6b-v3, qwen3-asr-0.6b")
+	model := s.Normalized().TranscriptionModel
+	if _, ok := catalog.ModelByID(model); model != DefaultTranscriptionModel && !ok {
+		return fmt.Errorf("transcription_model must be parakeet-onnx or a supported catalog model")
 	}
 	switch s.Backend {
 	case BackendNative:

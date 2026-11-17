@@ -347,13 +347,11 @@
         <div>
           <label class={labelClass} for="settings-transcription-model">Video transcription model</label>
           <select id="settings-transcription-model" name="transcription_model" data-settings-transcription-model class={inputClass} bind:value={$settingsDraft.form.transcriptionModel} aria-describedby="settings-transcription-help">
-            <option value="parakeet-onnx">Parakeet ONNX — current startup configuration</option>
-            <option value="whisper-tiny">Whisper Tiny — transcribe.cpp</option>
-            <option value="whisper-small">Whisper Small — transcribe.cpp</option>
-            <option value="parakeet-tdt-0.6b-v3">Parakeet TDT 0.6B v3 — transcribe.cpp</option>
-            <option value="qwen3-asr-0.6b">Qwen3 ASR 0.6B — transcribe.cpp</option>
+            {#each loaded?.transcription_models ?? [] as model (model.id)}
+              <option value={model.id}>{model.name}{model.size_bytes > 0 ? ` — Q8_0, ${Math.round(model.size_bytes / 1_000_000)} MB` : ""}</option>
+            {/each}
           </select>
-          <p id="settings-transcription-help" class="m-0 mt-1.5 text-[12.5px] text-muted-2">For transcribe.cpp models, the selected GGUF files download on the first job. CLI setup is required on the worker before use. Parakeet ONNX uses the worker's startup configuration, including -parakeet-onnxruntime-lib and related flags. Saving changes applies to subsequent transcription jobs; existing transcripts stay unchanged.</p>
+          <p id="settings-transcription-help" class="m-0 mt-1.5 text-[12.5px] text-muted-2">For transcribe.cpp models, the selected GGUF files download on the first job. CLI setup is required on the worker before use. Parakeet ONNX uses the worker's startup configuration, including -parakeet-onnxruntime-lib and related flags. Some models have shorter audio limits or require a source-language hint; see docs/video-transcription.md. Saving changes applies to subsequent transcription jobs; existing transcripts stay unchanged.</p>
         </div>
       </section>
 

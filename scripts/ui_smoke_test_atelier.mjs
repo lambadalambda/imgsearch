@@ -235,7 +235,9 @@ let expectedFetchFailureConsoleMessages = 0;
 // Settings stub state (meta/issues/119). PUT merges like the real handler:
 // a blank api_key keeps the stored key, clear_api_key drops it.
 const defaultOutputTokens = { image: 1024, image_retry: 512, video_frame: 320, video_frame_retry: 256, video: 1200, video_retry: 640 };
+const transcriptionModels = JSON.parse(await readFile(join(repoRoot, "internal/transcribe/catalog/models.json"), "utf8"));
 const settingsState = {
+  transcription_models: [{ id: "parakeet-onnx", name: "Parakeet ONNX — current startup configuration", size_bytes: 0 }, ...transcriptionModels],
   version: 0,
   annotation: {
     backend: "native",
@@ -854,7 +856,9 @@ async function assertThumbnailFallback(page, selector, requestedMedia) {
 let browser;
 try {
   browser = await chromium.launch();
-  if (process.env.ATELIER_LIGHTBOX_ONLY) {
+  if (process.env.ATELIER_SETTINGS_ONLY) {
+    await settingsDraftChecks(browser, baseURL, settingsState);
+  } else if (process.env.ATELIER_LIGHTBOX_ONLY) {
     await lightboxChecks(browser, baseURL, sampleImages);
   } else {
     if (!process.env.ATELIER_SCOPE_ONLY) {

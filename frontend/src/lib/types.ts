@@ -221,7 +221,12 @@ export interface Pin {
 /** Shapes for /api/settings. */
 export type AnnotationBackend = "native" | "openai";
 export type NativeVariant = "e4b" | "26b";
-export type TranscriptionModel = "parakeet-onnx" | "whisper-tiny" | "whisper-small" | "parakeet-tdt-0.6b-v3" | "qwen3-asr-0.6b";
+export type TranscriptionModel = string;
+export interface TranscriptionModelOption {
+  id: TranscriptionModel;
+  name: string;
+  size_bytes: number;
+}
 export type VideoAnnotationMode = "frame_descriptions" | "direct_frames";
 
 export interface OpenAISettingsView {
@@ -260,6 +265,7 @@ export interface ActiveAnnotation {
 }
 
 export interface SettingsResponse {
+  transcription_models?: TranscriptionModelOption[];
   version: number;
   annotation: AnnotationSettingsView;
   native_variant_locked: boolean;

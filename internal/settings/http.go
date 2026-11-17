@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"imgsearch/internal/httputil"
+	"imgsearch/internal/transcribe/catalog"
 )
 
 const maxSettingsBodyBytes = 64 << 10
@@ -39,6 +40,7 @@ type handler struct {
 }
 
 type response struct {
+	TranscriptionModels []catalog.Model   `json:"transcription_models"`
 	Version             int64             `json:"version"`
 	Annotation          AnnotationView    `json:"annotation"`
 	NativeVariantLocked bool              `json:"native_variant_locked"`
@@ -102,6 +104,7 @@ func (h *handler) writeCurrent(w http.ResponseWriter, ctx context.Context) {
 
 func (h *handler) response(ctx context.Context, version int64, current AnnotationSettings) response {
 	out := response{Version: version, Annotation: current.View(), NativeVariantLocked: h.cfg.NativeVariantLocked, AnnotationsDisabled: h.cfg.AnnotationsDisabled}
+	out.TranscriptionModels = append([]catalog.Model{{ID: DefaultTranscriptionModel, Name: "Parakeet ONNX", SizeBytes: 0}}, catalog.Models()...)
 	if h.cfg.Status != nil {
 		active, err := h.cfg.Status(ctx)
 		if err != nil {

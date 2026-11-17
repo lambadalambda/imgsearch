@@ -46,7 +46,8 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
     await frameCount.waitFor({ timeout: 5000 });
     assert.equal(await frameCount.inputValue(), "5");
     assert.equal(await transcription.inputValue(), "parakeet-onnx");
-    assert.equal(await transcription.locator("option").count(), 5);
+    assert.equal(await transcription.locator("option").count(), initialSettings.transcription_models.length);
+    assert.match(await transcription.locator('option[value="parakeet-unified-en-0.6b"]').innerText(), /731 MB/);
     assert.match(await page.locator("#settings-transcription-help").innerText(), /CLI setup/i);
     assert.equal(await videoMode.isDisabled(), true, "native retains the frame-description path");
     assert.match(await page.locator("#settings-video-help").innerText(), /timestamp/i);
@@ -99,7 +100,7 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
     await page.locator("[data-settings-timeout]").fill("240");
     await page.locator("[data-settings-concurrency]").fill("4");
     await videoMode.selectOption("direct_frames");
-    await transcription.selectOption("qwen3-asr-0.6b");
+    await transcription.selectOption("parakeet-unified-en-0.6b");
     await frameCount.fill("10");
     await page.locator("#settings-output-image").fill("2048");
     await page.locator("#settings-video-title").scrollIntoViewIfNeeded();
@@ -129,7 +130,7 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
       ["[data-settings-concurrency]", "4"],
       ["#settings-output-image", "2048"],
       ["#settings-video-mode", "direct_frames"],
-      ["#settings-transcription-model", "qwen3-asr-0.6b"],
+      ["#settings-transcription-model", "parakeet-unified-en-0.6b"],
       ["#settings-video-frame-count", "10"],
     ]) assert.equal(await page.locator(selector).inputValue(), value, `${selector} survives navigation`);
 
@@ -155,7 +156,7 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
     assert.equal(await page.locator("[data-settings-api-key]").inputValue(), "");
     assert.equal(await warningArmed(), false, "successful save clears dirty guard");
     assert.equal(baseline.annotation.video_mode, "direct_frames");
-    assert.equal(baseline.annotation.transcription_model, "qwen3-asr-0.6b");
+    assert.equal(baseline.annotation.transcription_model, "parakeet-unified-en-0.6b");
     assert.equal(baseline.annotation.video_frame_count, 10);
     await page.locator('[data-settings-backend="native"]').check();
     assert.equal(await videoMode.isDisabled(), true);
@@ -165,7 +166,7 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
     await page.reload({ waitUntil: "networkidle" });
     assert.equal(await videoMode.isDisabled(), true);
     assert.equal(await videoMode.inputValue(), "direct_frames", "native save retains remote preference");
-    assert.equal(await transcription.inputValue(), "qwen3-asr-0.6b", "saved transcription survives reload");
+    assert.equal(await transcription.inputValue(), "parakeet-unified-en-0.6b", "saved transcription survives reload");
     await page.locator('[data-settings-backend="openai"]').check();
     await save.click();
     await page.locator("[data-settings-save-notice]").waitFor();

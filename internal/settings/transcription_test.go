@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+
+	"imgsearch/internal/transcribe/catalog"
 )
 
 func TestTranscriptionModelValidation(t *testing.T) {
@@ -13,7 +15,7 @@ func TestTranscriptionModelValidation(t *testing.T) {
 			s := DefaultAnnotation()
 			s.TranscriptionModel = model
 			s = s.Normalized()
-			invalid := model == "disabled" || model == "whisper-large"
+			invalid := model == "disabled"
 			if err := s.Validate(); (err != nil) != invalid {
 				t.Fatalf("Validate(%q) = %v", model, err)
 			}
@@ -66,5 +68,43 @@ func TestLegacyTranscriptionModel(t *testing.T) {
 	}
 	if got := (AnnotationSettings{}).View().TranscriptionModel; got != "parakeet-onnx" {
 		t.Fatalf("legacy view = %q", got)
+	}
+}
+
+func TestTranscriptionCatalogAcceptancePersistenceAndAPI(t *testing.T) {
+	db := openTestDB(t)
+	h := newTestHandler(t, &Handler{DB: db})
+	models := append([]catalog.Model{{ID: "parakeet-onnx", Name: "Parakeet ONNX"}}, catalog.Models()...)
+	for _, m := range models {
+		rec, out := do(t, h, http.MethodPut, "/api/settings", fmt.Sprintf(`{"annotation":{"backend":"native","transcription_model":%q}}`, m.ID))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PUT %s: %d %s", m.ID, rec.Code, rec.Body.String())
+		}
+		stored, err := LoadAnnotation(context.Background(), db)
+		if err != nil || stored.TranscriptionModel != m.ID {
+			t.Fatalf("stored %s = %+v, %v", m.ID, stored, err)
+		}
+		entries, ok := out["transcription_models"].([]any)
+		if !ok || len(entries) != len(models) {
+			t.Fatalf("catalog response = %v", out["transcription_models"])
+		}
+	}
+	rec, out := do(t, h, http.MethodGet, "/api/settings", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET: %d", rec.Code)
+	}
+	entries := out["transcription_models"].([]any)
+	for i, entry := range entries {
+		got := entry.(map[string]any)
+		want := models[i]
+		if got["id"] != want.ID || got["name"] != want.Name || got["size_bytes"] != float64(want.SizeBytes) {
+			t.Fatalf("entry = %v, want %+v", got, want)
+		}
+	}
+	for _, id := range []string{"silero-vad-v6.2", "lang-id-voxlingua107-ecapa", "diar_streaming_sortformer_4spk-v2.1"} {
+		rec, _ := do(t, h, http.MethodPut, "/api/settings", fmt.Sprintf(`{"annotation":{"backend":"native","transcription_model":%q}}`, id))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("non-ASR %s: %d", id, rec.Code)
+		}
 	}
 }

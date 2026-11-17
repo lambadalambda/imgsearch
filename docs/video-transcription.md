@@ -51,19 +51,22 @@ CUDA images do not automatically contain it; build and configure it separately.
 
 Open Settings, select a Video transcription model, then select Save changes.
 
-| Selection | Engine | Download size (approximate) |
-| --- | --- | --- |
-| Parakeet ONNX (startup configuration) | Existing ONNX Runtime backend | Existing bundle |
-| Whisper Tiny | transcribe.cpp, Q8_0 | 46 MB |
-| Whisper Small | transcribe.cpp, Q8_0 | 270 MB |
-| Parakeet TDT 0.6B v3 | transcribe.cpp, Q8_0 | 740 MB |
-| Qwen3 ASR 0.6B | transcribe.cpp, Q8_0 | 850 MB |
+Settings lists Parakeet ONNX and all 74 transcription-capable records from the
+pinned upstream catalog, including Parakeet Unified. VAD, language-ID-only and
+diarization-only models are excluded. The selector shows Q8_0 download sizes.
 
-The model files come from the `handy-computer` Hugging Face repositories linked
-in the pinned upstream model cards. Only the selected model is downloaded, on
-its first transcription job. Downloads use a temporary file and rename on
-success. To work offline, put the matching `*-Q8_0.gguf` file in the configured
-directory first. Qwen's file is named `Qwen3-ASR-0.6B-Q8_0.gguf`.
+Server validation, downloads and Settings use the same embedded catalog. To
+refresh it after an upstream pin update:
+
+```sh
+go generate ./internal/transcribe/catalog
+```
+
+The model files come from the exact repositories and filenames in the upstream
+catalog. Only the selected model is downloaded, on its first transcription job.
+Downloads use a temporary file and rename on success. To work offline, put the
+matching file in the configured directory first. For example, Unified uses
+`parakeet-unified-en-0.6b-Q8_0.gguf` (731 MB).
 
 Old settings keep Parakeet ONNX. Its `-parakeet-onnxruntime-lib`, bundle and
 CoreML flags remain supported. ONNX assets are now loaded only when a job uses
@@ -86,9 +89,15 @@ Both engines use the same bounded 16 kHz mono extraction path, including the
 existing ten-minute limit and no-audio handling. Temporary WAV/text files are
 private and removed after each call. Job cancellation terminates the CLI.
 Transcript search continues to use the active text embedder, not the ASR model.
-Individual models can have shorter input limits. In particular, Qwen3 ASR has a
-hard context cap and can reject long audio instead of splitting it automatically;
-see upstream `docs/input-limits.md`.
+Individual models can have shorter input or output limits. Canary, Canary-Qwen,
+Cohere, Fun-ASR-Nano, Granite, Qwen3 ASR, Voxtral and MOSS can reject long audio.
+Moonshine Streaming has an 81.9-second input cap; ordinary Moonshine has a
+194-token output cap. Imgsearch does not add chunking or save partial output
+from a failed CLI call. See upstream `deps/transcribe.cpp/docs/input-limits.md`.
+
+Canary defaults to English when no source-language hint is supplied. Imgsearch
+does not yet expose that hint. The catalog describes available models, not a
+promise that each model accepts every ten-minute clip or detects its language.
 
 ## Verification
 
