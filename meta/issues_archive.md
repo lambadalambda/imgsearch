@@ -174,3 +174,16 @@
 - [x] [Use the upstream transcription model catalog and deploy it](issues/use-upstream-transcription-catalog.md)
 
 - [x] [Review application quality across UI, API and workers](issues/app-quality-audit-2026-11-17.md)
+
+- [x] [Make media deletion safe across UI and storage](issues/make-media-deletion-safe-across-ui-and-storage.md)
+- [x] [Reject empty model annotations before replacing metadata](issues/reject-empty-model-annotations.md)
+- [x] [Keep result pagination and history consistent](issues/keep-result-pagination-and-history-consistent.md)
+- [x] [Preserve text-search recall under media and tag filters](issues/preserve-filtered-text-search-recall.md)
+- [x] [Protect sequential worker claims from expiry](issues/protect-sequential-worker-claims-from-expiry.md)
+- [x] [Keep live snapshot delivery and time-based statistics current](issues/keep-live-snapshot-delivery-and-time-fresh.md)
+- [x] [Reject non-positive media item IDs](issues/reject-nonpositive-media-item-ids.md)
+- [x] [Isolate Upload folder reads by modal session](issues/isolate-upload-folder-walks-by-modal-session.md)
+- [x] [Make release checksum files portable](issues/make-release-checksums-portable.md)
+- [x] [Extract repeated native task commands from `mise.toml`](issues/049-extract-native-task-command-scripts.md)
+- [x] [Align browser smoke fixtures with random-library ordering](issues/align-browser-smoke-fixtures-with-random-library-order.md)
+- [x] [Ignore Feed touch gestures from chrome controls](issues/064-ignore-feed-touch-gestures-from-chrome.md)

@@ -218,3 +218,13 @@ Temporary, local-only files:
 - Browser captures: `/tmp/imgsearch-audit/screenshots/`. No usable recording was produced.
 
 No application behavior was changed or deployed as part of this audit. Follow-up issues remain open.
+
+## Implementation follow-up
+
+The fixes cover all 16 findings. Deletion retains files rather than attempting unsafe reclamation; the confirmation explains this cost. Result invalidation, ordering, subscriber delivery and native task commands use shared paths rather than a general rewrite. The transcription selector keeps every pinned model and adds family, language and length guidance. Health shows the common completion explanation once.
+
+The delayed CollectionPicker checks did not reproduce the suspected checkbox defect, so its behavior is unchanged. Feed has explicit playback retry and error feedback, but the live readyState=0 root cause is still unknown. No macOS signing change was made: the audit did not confirm a defect. No production deployment or live-data mutation was part of this implementation.
+
+The linked issue resolutions name the regression coverage. Broader Feed adaptation, physical-device playback and token-budget probe semantics remain in their existing open issues.
+
+Final verification: `mise run test:full` passed (Go, 97 frontend unit tests, script tests, built-asset validation and the complete browser suite, including 10 Feed recovery checks). `mise run check:frontend` reported no errors or warnings. Race tests passed for annotation, IDs, images, videos, search, live, stats and worker packages. Independent source reviews covered the backend, frontend, final Feed session guards and native command extraction. Real-device playback and model-backed startup/benchmarks were not run.

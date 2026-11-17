@@ -3,6 +3,20 @@
 All notable changes to this project are tracked in this file.
 
 ## Unreleased
+- refactor(dev): share native serve and test/benchmark command presets, with argument checks for defaults and overrides.
+- fix(storage): remove deleted media from the library but retain original, frame and thumbnail files. This prevents deletion from unlinking a concurrent re-upload. Files are not automatically reclaimed.
+- fix(annotation): reject empty and error-only model output, including native retry output, without replacing stored annotations or manual edits.
+- fix(results): refresh offsets, totals and collections after deletion; align mixed date ordering with API timestamps and numeric IDs; restore retained image queries through browser history.
+- fix(search): widen filtered text-search candidates and split large enrichment queries to keep eligible matches outside the first window.
+- fix(worker): claim sequential jobs one at a time while preserving embedding batches and concurrent annotations.
+- fix(live): track subscriber delivery separately from snapshot caching and refresh time-based queue statistics without rebuilding media lists.
+- fix(api): reject zero and negative media item IDs.
+- fix(upload): ignore folder reads from closed modal sessions and show when a folder is being read.
+- fix(feed): keep the final video visible until it ends or Next is selected, provide playback retry, ignore swipes from controls, and prevent old session requests from changing new playback.
+- fix(settings): discard stale probe feedback and server model lists; group all transcription models by family and show language and length limits.
+- fix(release): write portable archive checksums that verify from the download directory.
+- refactor(health): show the shared completion explanation once, with per-step notes kept on their cards.
+- test(ui): match browser fixtures to seeded random ordering, live deletion and result pagination.
 - fix(settings): keep native picker selections instead of restoring the previous value between input and change events. This fixes transcription model changes that stayed on Parakeet ONNX.
 - feat(transcription): add an optional pinned transcribe.cpp CLI, on-demand Q8_0 GGUF models, and a Settings selector for all 74 ASR models in the pinned upstream catalog (including Parakeet Unified), or the existing Parakeet ONNX setup. Model changes apply to subsequent jobs without replacing existing transcripts; unavailable runtimes pause transcript work.
 - feat(search): add Images only / Videos only to text search using the existing Media selector. Apply the restriction before the response limit, keep relevance ordering, and clear stale results when the selection changes.
