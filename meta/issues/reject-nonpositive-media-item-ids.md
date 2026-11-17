@@ -23,3 +23,7 @@ The common ID parser accepts zero and negative values. In videos.GetItem, zero d
 `internal/httputil/path.go:12–17`; `internal/videos/http.go:78–85,223,302–309`. Live read-only GET /api/videos/0 returned HTTP 200 with a real video-shaped response.
 
 Found in [the application quality audit](../../docs/reviews/2026-11-17-app-quality-audit.md).
+
+## Resolution
+
+The shared parser and exported video lookup reject non-positive IDs. Parser and image/video route tests pass.

@@ -78,7 +78,7 @@ func listWithOrder(ctx context.Context, db *sql.DB, modelID int64, limit int, of
 	}
 	includeNSFWInt := boolToInt(includeNSFW)
 	imageHasNSFWExpr := nsfwsql.TagsJSONHasNSFW("i.tags_json", "tag")
-	orderClause := "i.id DESC"
+	orderClause := "i.created_at DESC, i.id DESC"
 	args := []any{modelID, jobkind.EmbedImage, modelID, jobkind.AnnotateImage, includeNSFWInt}
 	if order == listOrderCaptured {
 		orderClause = capturedAtExpr + " DESC, i.id DESC"
@@ -477,6 +477,9 @@ WHERE id = ?
 	return isNSFW, nil
 }
 
+// Delete removes database records but retains stored media and thumbnails.
+// A concurrent upload can reuse these paths after commit. Unlinking here could
+// remove its files. Retention costs disk space; no automatic cleanup is provided.
 func Delete(ctx context.Context, db *sql.DB, dataDir string, imageID int64) error {
 	if db == nil {
 		return fmt.Errorf("images database unavailable")
@@ -500,9 +503,8 @@ func Delete(ctx context.Context, db *sql.DB, dataDir string, imageID int64) erro
 		return fmt.Errorf("cannot delete derived video frame image directly")
 	}
 
-	var storagePath string
-	var thumbnailPath sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT storage_path, thumbnail_path FROM images WHERE id = ?`, imageID).Scan(&storagePath, &thumbnailPath); err != nil {
+	var existingID int64
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM images WHERE id = ?`, imageID).Scan(&existingID); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
@@ -523,10 +525,6 @@ func Delete(ctx context.Context, db *sql.DB, dataDir string, imageID int64) erro
 		return fmt.Errorf("commit delete image tx: %w", err)
 	}
 
-	_ = httputil.RemoveStoredPath(dataDir, storagePath)
-	if thumbnailPath.Valid {
-		_ = httputil.RemoveStoredPath(dataDir, thumbnailPath.String)
-	}
 	return nil
 }
 

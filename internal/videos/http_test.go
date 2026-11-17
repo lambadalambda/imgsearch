@@ -501,16 +501,19 @@ WHERE id = 1
 	}
 }
 
-func TestDeleteVideoRemovesVideoFramesTranscriptAndOrphanFiles(t *testing.T) {
+func TestDeleteVideoRemovesRowsButRetainsFiles(t *testing.T) {
 	dbConn := setupVideosDB(t)
 	dataDir := t.TempDir()
+	if _, err := dbConn.Exec(`UPDATE images SET thumbnail_path='images/frame-thumb' WHERE id=10`); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(dataDir, "videos"), 0o755); err != nil {
 		t.Fatalf("mkdir videos dir: %v", err)
 	}
 	if err := os.MkdirAll(filepath.Join(dataDir, "images"), 0o755); err != nil {
 		t.Fatalf("mkdir images dir: %v", err)
 	}
-	for _, rel := range []string{"videos/v1", "images/f1", "images/f2"} {
+	for _, rel := range []string{"videos/v1", "images/f1", "images/f2", "images/frame-thumb"} {
 		if err := os.WriteFile(filepath.Join(dataDir, filepath.FromSlash(rel)), []byte(rel), 0o644); err != nil {
 			t.Fatalf("write fixture file %s: %v", rel, err)
 		}
@@ -545,9 +548,9 @@ VALUES
 	assertCount(t, dbConn, `SELECT COUNT(*) FROM images WHERE id IN (10,11)`, 0)
 	assertCount(t, dbConn, `SELECT COUNT(*) FROM image_embeddings WHERE image_id IN (10,11)`, 0)
 	assertCount(t, dbConn, `SELECT COUNT(*) FROM index_jobs WHERE video_id = 1 OR image_id IN (10,11)`, 0)
-	for _, rel := range []string{"videos/v1", "images/f1", "images/f2"} {
-		if _, err := os.Stat(filepath.Join(dataDir, filepath.FromSlash(rel))); !os.IsNotExist(err) {
-			t.Fatalf("expected file %s removed, stat err=%v", rel, err)
+	for _, rel := range []string{"videos/v1", "images/f1", "images/f2", "images/frame-thumb"} {
+		if got, err := os.ReadFile(filepath.Join(dataDir, filepath.FromSlash(rel))); err != nil || string(got) != rel {
+			t.Fatalf("expected file %s retained for concurrent re-upload, got=%q err=%v", rel, got, err)
 		}
 	}
 }
@@ -727,6 +730,58 @@ func TestRandomRecentOrderAndRanks(t *testing.T) {
 			first, rest := request("limit=1"), request("limit=20&offset=1")
 			if !reflect.DeepEqual(append(first, rest...), full) {
 				t.Fatal("pagination changed order")
+			}
+		})
+	}
+}
+
+func TestItemRoutesRejectNonpositiveIDs(t *testing.T) {
+	conn := setupVideosDB(t)
+	h := NewHandler(&Handler{DB: conn, ModelID: 1})
+	for _, id := range []string{"0", "-1"} {
+		for _, route := range []struct{ method, suffix string }{{http.MethodGet, ""}, {http.MethodDelete, ""}, {http.MethodPatch, ""}, {http.MethodPost, "/reannotate"}, {http.MethodPost, "/toggle-nsfw"}} {
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, httptest.NewRequest(route.method, "/api/videos/"+id+route.suffix, nil))
+			want := http.StatusBadRequest
+			if route.method == http.MethodGet {
+				want = http.StatusNotFound
+			}
+			if rr.Code != want {
+				t.Errorf("%s %s%s: status=%d body=%s", route.method, id, route.suffix, rr.Code, rr.Body.String())
+			}
+		}
+	}
+}
+
+func TestGetItemRequiresPositiveID(t *testing.T) {
+	conn := setupVideosDB(t)
+	for _, id := range []int64{0, -1} {
+		if item, err := GetItem(context.Background(), conn, 1, id); err == nil {
+			t.Errorf("GetItem(%d) returned %+v", id, item)
+		}
+	}
+	if item, err := GetItem(context.Background(), conn, 1, 1); err != nil || item.VideoID != 1 {
+		t.Fatalf("valid lookup: item=%+v err=%v", item, err)
+	}
+}
+
+func TestListVideosTimestampOrderAcrossPages(t *testing.T) {
+	dbConn := setupVideosDB(t)
+	if _, err := dbConn.Exec(`
+INSERT INTO videos(id, sha256, original_name, storage_path, mime_type, duration_ms, width, height, frame_count) VALUES (10, 'extra', 'ten.mp4', 'videos/ten', 'video/mp4', 1000, 10, 10, 0);
+UPDATE videos SET created_at = CASE id
+ WHEN 1 THEN '2030-01-01 00:00:00' ELSE '2020-01-01 00:00:00' END;
+`); err != nil {
+		t.Fatalf("seed timestamps: %v", err)
+	}
+	h := NewHandler(&Handler{DB: dbConn, ModelID: 1})
+	for _, order := range []string{"", "newest", "captured"} {
+		t.Run("order="+order, func(t *testing.T) {
+			first := videoIDsForRequest(t, h, "/api/videos?limit=2&offset=0&order="+order)
+			second := videoIDsForRequest(t, h, "/api/videos?limit=2&offset=2&order="+order)
+			// Older IDs can have newer upload times; equal times use numeric IDs.
+			if got, want := append(first, second...), []int64{1, 10, 2}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("paged timestamp order: got=%v want=%v", got, want)
 			}
 		})
 	}

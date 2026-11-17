@@ -14,7 +14,14 @@ func ParseItemIDPath(path string, prefix string) (int64, error) {
 	if idText == path || idText == "" || strings.ContainsRune(idText, '/') {
 		return 0, fmt.Errorf("invalid id path")
 	}
-	return strconv.ParseInt(idText, 10, 64)
+	id, err := strconv.ParseInt(idText, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	if id <= 0 {
+		return 0, fmt.Errorf("id must be positive")
+	}
+	return id, nil
 }
 
 func ParseItemActionIDPath(path string, prefix string, action string) (int64, error) {

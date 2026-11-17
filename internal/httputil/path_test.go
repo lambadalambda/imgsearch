@@ -129,3 +129,14 @@ func TestRemoveStoredPathRejectsSymlinkEscape(t *testing.T) {
 		t.Fatalf("expected outside file untouched, stat err=%v", err)
 	}
 }
+
+func TestItemPathsRejectNonpositiveIDs(t *testing.T) {
+	for _, id := range []string{"0", "-1", "-42"} {
+		if _, err := ParseItemIDPath("/api/images/"+id, "/api/images/"); err == nil {
+			t.Errorf("accepted item ID %s", id)
+		}
+		if _, err := ParseItemActionIDPath("/api/videos/"+id+"/reannotate", "/api/videos/", "reannotate"); err == nil {
+			t.Errorf("accepted action ID %s", id)
+		}
+	}
+}

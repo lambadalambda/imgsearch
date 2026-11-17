@@ -25,3 +25,7 @@ The Lightbox Delete confirmation does not own a fixed target. Arrow keys can mov
 `frontend/src/components/Lightbox.svelte:137–162,430–435`; `ConfirmDialog.svelte:17–22`; `internal/images/http.go:518–528`; `internal/videos/http.go:613–624`; `internal/upload/service.go:397–406,531–540`. UI target change reproduced live without confirming deletion. Storage race is source-confirmed, not run against production.
 
 Found in [the application quality audit](../../docs/reviews/2026-11-17-app-quality-audit.md).
+
+## Resolution
+
+Delete now captures its target in a native modal. Image/video deletion retains originals, frames and thumbnails, so no deletion can unlink a concurrent publication. Retention and re-upload tests pass; browser tests cover keys, cancel and focus restoration. Files remain on disk with no automatic reclamation.

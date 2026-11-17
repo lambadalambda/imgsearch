@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"image"
 	"net/http"
 	"net/http/httptest"
@@ -94,10 +95,24 @@ func TestRuntimeThumbnailUploadServeAndDelete(t *testing.T) {
 	if err := images.Delete(context.Background(), conn, dir, uploaded.ImageID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, stored)); !os.IsNotExist(err) {
-		t.Fatalf("thumbnail not cleaned up: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, stored)); err != nil {
+		t.Fatalf("thumbnail not retained: %v", err)
 	}
+	if rr := get(http.MethodGet, fmt.Sprintf("/api/images/%d", uploaded.ImageID), true); rr.Code != 404 {
+		t.Fatalf("deleted item status=%d", rr.Code)
+	}
+	// Retained files are not served without a database reference.
 	if rr := get(http.MethodGet, url, true); rr.Code != 404 {
-		t.Fatalf("deleted image status=%d", rr.Code)
+		t.Fatalf("unreferenced thumbnail status=%d", rr.Code)
+	}
+	reuploaded, err := runtime.UploadService.Store(context.Background(), "cat-again.jpg", bytes.NewReader(original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reuploaded.StoragePath != uploaded.StoragePath {
+		t.Fatalf("re-upload path=%q", reuploaded.StoragePath)
+	}
+	if rr := get(http.MethodGet, "/media/"+reuploaded.StoragePath, true); rr.Code != 200 || !bytes.Equal(rr.Body.Bytes(), original) {
+		t.Fatalf("re-uploaded original status=%d", rr.Code)
 	}
 }

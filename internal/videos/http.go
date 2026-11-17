@@ -76,6 +76,9 @@ func listWithOrder(ctx context.Context, db *sql.DB, modelID int64, limit int, of
 // GetItem returns one video in the list shape. It reports sql.ErrNoRows for
 // an unknown id.
 func GetItem(ctx context.Context, db *sql.DB, modelID int64, videoID int64) (VideoItem, error) {
+	if videoID <= 0 {
+		return VideoItem{}, fmt.Errorf("video id must be positive")
+	}
 	resp, err := queryVideos(ctx, db, modelID, 1, 0, true, listOrderNewest, 0, videoID)
 	if err != nil {
 		return VideoItem{}, err
@@ -117,7 +120,7 @@ func queryVideos(ctx context.Context, db *sql.DB, modelID int64, limit int, offs
 	includeNSFWInt := boolToInt(includeNSFW)
 	videoHasNSFWCountExpr := nsfwsql.VideoHasNSFW("v.id", "v.tags_json", "tag", "vtag")
 	videoHasNSFWListExpr := nsfwsql.VideoHasNSFW("v.id", "v.tags_json", "tag_nsfw", "vtag_nsfw")
-	orderClause := "v.id DESC"
+	orderClause := "v.created_at DESC, v.id DESC"
 	args := []any{modelID, jobkind.EmbedImage, modelID, jobkind.TranscribeVideo, modelID, jobkind.AnnotateVideo, includeNSFWInt, onlyVideoID, onlyVideoID}
 	if order == listOrderRandom {
 		orderClause = libraryorder.Clause("v.id", seed, libraryorder.VideoSalt, recent)
@@ -522,6 +525,10 @@ WHERE id = ?
 	return isNSFW, nil
 }
 
+// Delete removes database records, including unshared frames, but retains files.
+// A concurrent import can reuse video, frame, or thumbnail paths after commit.
+// Retention prevents unlink races but does not reclaim disk space. There is no
+// automatic cleanup of these unreferenced files.
 func Delete(ctx context.Context, db *sql.DB, dataDir string, videoID int64) error {
 	if db == nil {
 		return fmt.Errorf("videos database unavailable")
@@ -535,19 +542,14 @@ func Delete(ctx context.Context, db *sql.DB, dataDir string, videoID int64) erro
 		return fmt.Errorf("begin delete video tx: %w", err)
 	}
 
-	var videoPath string
-	if err := tx.QueryRowContext(ctx, `SELECT storage_path FROM videos WHERE id = ?`, videoID).Scan(&videoPath); err != nil {
+	var existingID int64
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM videos WHERE id = ?`, videoID).Scan(&existingID); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
 
-	type frameRef struct {
-		imageID       int64
-		storagePath   string
-		thumbnailPath sql.NullString
-	}
 	frameRows, err := tx.QueryContext(ctx, `
-SELECT i.id, i.storage_path, i.thumbnail_path
+SELECT i.id
 FROM video_frames vf
 JOIN images i ON i.id = vf.image_id
 WHERE vf.video_id = ?
@@ -556,15 +558,15 @@ WHERE vf.video_id = ?
 		_ = tx.Rollback()
 		return fmt.Errorf("load video frames: %w", err)
 	}
-	frames := make([]frameRef, 0, 8)
+	frames := make([]int64, 0, 8)
 	for frameRows.Next() {
-		var ref frameRef
-		if err := frameRows.Scan(&ref.imageID, &ref.storagePath, &ref.thumbnailPath); err != nil {
+		var imageID int64
+		if err := frameRows.Scan(&imageID); err != nil {
 			_ = frameRows.Close()
 			_ = tx.Rollback()
 			return fmt.Errorf("scan video frame ref: %w", err)
 		}
-		frames = append(frames, ref)
+		frames = append(frames, imageID)
 	}
 	_ = frameRows.Close()
 
@@ -581,32 +583,26 @@ WHERE vf.video_id = ?
 		return fmt.Errorf("delete video frames: %w", err)
 	}
 
-	pathsToDelete := []string{videoPath}
-	thumbsToDelete := []string{}
-	for _, frame := range frames {
+	for _, imageID := range frames {
 		var remaining int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM video_frames WHERE image_id = ?`, frame.imageID).Scan(&remaining); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM video_frames WHERE image_id = ?`, imageID).Scan(&remaining); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("count remaining frame refs: %w", err)
 		}
 		if remaining > 0 {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM image_embeddings WHERE image_id = ?`, frame.imageID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM image_embeddings WHERE image_id = ?`, imageID); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("delete frame embeddings: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM index_jobs WHERE image_id = ?`, frame.imageID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM index_jobs WHERE image_id = ?`, imageID); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("delete frame jobs: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM images WHERE id = ?`, frame.imageID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM images WHERE id = ?`, imageID); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("delete frame image row: %w", err)
-		}
-		pathsToDelete = append(pathsToDelete, frame.storagePath)
-		if frame.thumbnailPath.Valid {
-			thumbsToDelete = append(thumbsToDelete, frame.thumbnailPath.String)
 		}
 	}
 
@@ -616,12 +612,6 @@ WHERE vf.video_id = ?
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit delete video tx: %w", err)
-	}
-	for _, path := range pathsToDelete {
-		_ = httputil.RemoveStoredPath(dataDir, path)
-	}
-	for _, thumb := range thumbsToDelete {
-		_ = httputil.RemoveStoredPath(dataDir, thumb)
 	}
 	return nil
 }

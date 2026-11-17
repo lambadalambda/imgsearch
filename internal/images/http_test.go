@@ -713,13 +713,20 @@ WHERE id = 1
 	}
 }
 
-func TestDeleteImageRemovesRowJobsEmbeddingsAndFile(t *testing.T) {
+func TestDeleteImageRemovesRowsButRetainsFiles(t *testing.T) {
 	dbConn := setupImagesDB(t)
 	dataDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dataDir, "images"), 0o755); err != nil {
 		t.Fatalf("mkdir images dir: %v", err)
 	}
+	if _, err := dbConn.Exec(`UPDATE images SET thumbnail_path='images/a-thumb' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
 	imagePath := filepath.Join(dataDir, "images", "a")
+	thumbPath := filepath.Join(dataDir, "images", "a-thumb")
+	if err := os.WriteFile(thumbPath, []byte("thumbnail"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(imagePath, []byte("image"), 0o644); err != nil {
 		t.Fatalf("write image file: %v", err)
 	}
@@ -742,8 +749,11 @@ VALUES (1, 1, 2, ?)
 	assertMissingRow(t, dbConn, `SELECT COUNT(*) FROM images WHERE id = 1`)
 	assertMissingRow(t, dbConn, `SELECT COUNT(*) FROM image_embeddings WHERE image_id = 1`)
 	assertMissingRow(t, dbConn, `SELECT COUNT(*) FROM index_jobs WHERE image_id = 1`)
-	if _, err := os.Stat(imagePath); !os.IsNotExist(err) {
-		t.Fatalf("expected image file removed, stat err=%v", err)
+	if _, err := os.Stat(imagePath); err != nil {
+		t.Fatalf("expected image file retained for concurrent re-upload, stat err=%v", err)
+	}
+	if got, err := os.ReadFile(thumbPath); err != nil || string(got) != "thumbnail" {
+		t.Fatalf("thumbnail not retained: %q err=%v", got, err)
 	}
 }
 
@@ -1014,6 +1024,46 @@ func TestRandomRecentOrderAndRanks(t *testing.T) {
 			first, rest := request("limit=1"), request("limit=20&offset=1")
 			if !reflect.DeepEqual(append(first, rest...), full) {
 				t.Fatal("pagination changed order")
+			}
+		})
+	}
+}
+
+func TestItemRoutesRejectNonpositiveIDs(t *testing.T) {
+	conn := setupImagesDB(t)
+	h := NewHandler(&Handler{DB: conn, ModelID: 1})
+	for _, id := range []string{"0", "-1"} {
+		for _, route := range []struct{ method, suffix string }{{http.MethodGet, ""}, {http.MethodDelete, ""}, {http.MethodPatch, ""}, {http.MethodPost, "/reannotate"}, {http.MethodPost, "/toggle-nsfw"}} {
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, httptest.NewRequest(route.method, "/api/images/"+id+route.suffix, nil))
+			want := http.StatusBadRequest
+			if route.method == http.MethodGet {
+				want = http.StatusNotFound
+			}
+			if rr.Code != want {
+				t.Errorf("%s %s%s: status=%d body=%s", route.method, id, route.suffix, rr.Code, rr.Body.String())
+			}
+		}
+	}
+}
+
+func TestListImagesTimestampOrderAcrossPages(t *testing.T) {
+	dbConn := setupImagesDB(t)
+	if _, err := dbConn.Exec(`
+INSERT INTO images(id, sha256, original_name, storage_path, mime_type, width, height) VALUES (10, 'extra', 'ten.jpg', 'images/ten', 'image/jpeg', 10, 10);
+UPDATE images SET created_at = CASE id
+ WHEN 1 THEN '2030-01-01 00:00:00' ELSE '2020-01-01 00:00:00' END;
+`); err != nil {
+		t.Fatalf("seed timestamps: %v", err)
+	}
+	h := NewHandler(&Handler{DB: dbConn, ModelID: 1})
+	for _, order := range []string{"", "newest"} {
+		t.Run("order="+order, func(t *testing.T) {
+			first := imageIDsForRequest(t, h, "/api/images?limit=2&offset=0&order="+order)
+			second := imageIDsForRequest(t, h, "/api/images?limit=2&offset=2&order="+order)
+			// Older IDs can have newer upload times; equal times use numeric IDs.
+			if got, want := append(first, second...), []int64{1, 10, 3, 2}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("paged timestamp order: got=%v want=%v", got, want)
 			}
 		})
 	}
