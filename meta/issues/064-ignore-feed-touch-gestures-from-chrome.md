@@ -6,7 +6,7 @@ P3
 
 ## Status
 
-Open.
+Completed.
 
 ## Summary
 
@@ -26,12 +26,16 @@ Atelier Feed touch handlers are attached to the overlay and can interpret drags 
 
 ## Acceptance Criteria
 
-- [ ] Add mobile/viewport smoke coverage for touch interactions that start on Feed chrome.
-- [ ] Ignore touch gestures that begin inside `[data-feed-chrome]` or interactive controls.
-- [ ] Track raw `dy` separately from rubber-banded visual offset and use raw movement for velocity.
-- [ ] Preserve existing swipe thresholds and click suppression behavior.
+- [x] Add mobile/viewport smoke coverage for touch interactions that start on Feed chrome.
+- [x] Ignore touch gestures that begin inside `[data-feed-chrome]` or interactive controls.
+- [x] Track raw `dy` separately from rubber-banded visual offset and use raw movement for velocity.
+- [x] Preserve existing swipe thresholds and click suppression behavior.
 
 ## Related Files
 
 - `frontend/src/components/Feed.svelte`
 - `scripts/ui_smoke_test_atelier.mjs`
+
+## Resolution
+
+Feed ignores touch starts on controls/chrome and uses raw displacement for boundary velocity while preserving swipe thresholds and click suppression. Mobile chrome and boundary-swipe regression checks pass.

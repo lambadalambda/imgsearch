@@ -100,6 +100,10 @@ export async function feedChecks(browser, baseURL, videos) {
     for (const state of ["failed", "empty"]) {
       batch = state;
       await launch();
+      if (state === "empty") {
+        assert.equal(await page.locator("[data-feed-end]").count(), 0, "empty candidates leave the seed visible");
+        await page.locator("[data-feed-next]").click();
+      }
       const terminal = page.locator(state === "failed" ? "[data-feed-error]" : "[data-feed-end]");
       await terminal.waitFor();
       assert.equal(await terminal.getByRole("button", { name: "Close feed", exact: true }).count(), 1, "terminal action names actual underlying context");
@@ -130,6 +134,7 @@ export async function feedChecks(browser, baseURL, videos) {
       const underlyingURL = page.url();
       batch = "empty";
       await launch();
+      await page.locator("[data-feed-next]").click();
       await page.locator("[data-feed-end]").getByRole("button", { name: "Close feed", exact: true }).click();
       await overlay.waitFor({ state: "hidden" });
       assert.equal(page.url(), underlyingURL);

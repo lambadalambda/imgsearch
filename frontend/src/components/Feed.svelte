@@ -56,7 +56,8 @@
   let queue = $state<Pin[]>([]);
   let currentIndex = $state(0);
   let muted = $state(true);
-  let exhausted = $state(false);
+  let exhausted = $state(false); // no more candidates, not playback completion
+  let feedComplete = $state(false);
   let fetchError = $state<string | null>(null);
   let loading = $state(false); // initial open
   let loadingMore = $state(false);
@@ -64,8 +65,10 @@
   let playing = $state(false); // whether the active video is playing
   let currentTimeS = $state(0); // elapsed seconds of the active video
   let playbackError = $state(false);
+  let playFailed = $state(false);
+  let playAttempt = 0;
   let durationS = $state(0); // duration seconds of the active video (0 = unknown)
-  const transportReady = $derived(durationS > 0 && !playbackError);
+  const transportReady = $derived(durationS > 0 && !playbackError && !playFailed);
   let dragOffsetPx = $state(0); // mid-drag visual offset on track
 
   // The three persistent video element refs.
@@ -96,6 +99,7 @@
 
   // Touch tracking ----------------------------------------------------------
   let trackEl: HTMLDivElement | undefined = $state();
+  let touchActive = false;
   let touchStartY = 0;
   let touchStartX = 0;
   let touchStartTime = 0;
@@ -147,7 +151,7 @@
   });
 
   async function start(seed: Pin): Promise<void> {
-    session += 1;
+    const requestedSession = ++session;
     candidateRequestToken += 1;
     queue = [seed];
     currentIndex = 0;
@@ -161,14 +165,16 @@
     feedbackRecordedIndex = -1;
     progress = 0;
     exhausted = false;
+    feedComplete = false;
     fetchError = null;
     loading = true;
     startItemTimers(0);
     try {
       await fetchNextBatch(FEED_INITIAL_LIMIT);
     } finally {
-      loading = false;
+      if (session === requestedSession) loading = false;
     }
+    if (session !== requestedSession) return;
     syncAssignments();
     void playCurrent();
   }
@@ -191,6 +197,7 @@
     accumulatedWatchMs = 0;
     progress = 0;
     exhausted = false;
+    feedComplete = false;
     fetchError = null;
     loading = false;
     loadingMore = false;
@@ -265,12 +272,34 @@
   async function playCurrent(): Promise<void> {
     const el = activeVideo();
     if (!el || $collectionPickerTarget) return;
+    const attempt = ++playAttempt;
+    const requestedSession = session;
+    const requestedItem = currentItem;
+    const isCurrent = () => attempt === playAttempt
+      && session === requestedSession
+      && currentItem === requestedItem
+      && activeVideo() === el;
     el.muted = muted;
     try {
       await el.play();
+      if (isCurrent()) playFailed = false;
     } catch {
-      /* autoplay rejection is expected on some browsers; user can tap. */
+      // A rejection does not identify a codec or network failure.
+      if (isCurrent()) playFailed = true;
     }
+  }
+
+  function retryPlayback(): void {
+    const el = activeVideo();
+    if (!el || $collectionPickerTarget || feedComplete) return;
+    if (currentItem?.videoId) rejectedVideoIDs.delete(currentItem.videoId);
+    playbackError = false;
+    playFailed = false;
+    durationS = 0;
+    currentTimeS = 0;
+    progress = 0;
+    el.load();
+    void playCurrent();
   }
 
   function pauseAll(): void {
@@ -288,7 +317,7 @@
   // ------------------------------------------------------------------------
 
   async function advance(action: "next" | "ended"): Promise<void> {
-    if (loading || $collectionPickerTarget) return;
+    if (loading || feedComplete || $collectionPickerTarget) return;
     if (currentIndex >= queue.length - 1) {
       const requestedSession = session;
       const requestedItem = currentItem;
@@ -303,6 +332,10 @@
       // Never apply this old Next intent to another target or beneath a picker.
       if ($collectionPickerTarget || !isOpen || session !== requestedSession || currentItem !== requestedItem || currentIndex !== requestedIndex) return;
       if (currentIndex >= queue.length - 1) {
+        if (exhausted) {
+          feedComplete = true;
+          pauseAll();
+        }
         return;
       }
     } else {
@@ -327,6 +360,9 @@
   }
 
   function startItemTimers(idx: number): void {
+    feedComplete = false;
+    playFailed = false;
+    playAttempt += 1;
     itemStartedAt = performance.now();
     watchStartedAt = 0;
     accumulatedWatchMs = 0;
@@ -421,17 +457,19 @@
     // Join an in-flight fetch so a tail "Next" waits for it and advances.
     if (lookaheadPromise) return lookaheadPromise;
     if (remainingAhead > FEED_FETCH_AHEAD_THRESHOLD) return;
-    lookaheadPromise = (async () => {
-      loadingMore = true;
-      try {
-        await fetchNextBatch(FEED_BATCH_SIZE);
-      } finally {
+    const requestedSession = session;
+    loadingMore = true;
+    const request = fetchNextBatch(FEED_BATCH_SIZE);
+    lookaheadPromise = request;
+    try {
+      await request;
+    } finally {
+      if (session === requestedSession && lookaheadPromise === request) {
         loadingMore = false;
         lookaheadPromise = null;
         syncAssignments();
       }
-    })();
-    await lookaheadPromise;
+    }
   }
 
   async function fetchNextBatch(limit: number): Promise<void> {
@@ -468,7 +506,7 @@
       .map(pinFromSearchResult)
       .filter((p) => p.mediaType === "video" && p.videoId !== undefined);
     if (incoming.length === 0) {
-      // True empty batch → end of session.
+      // No more candidates. The current video can still play to its end.
       exhausted = true;
       return;
     }
@@ -599,7 +637,7 @@
   }
 
   function togglePlay(): void {
-    if (!transportReady) return;
+    if (!transportReady || feedComplete) return;
     const el = activeVideo();
     if (!el) return;
     if (el.paused) void playCurrent();
@@ -672,7 +710,12 @@
   }
 
   function onTouchStart(event: TouchEvent): void {
-    if (event.touches.length !== 1) return;
+    touchActive = false;
+    dragging = false;
+    dragOffsetPx = 0;
+    const target = event.target as Element | null;
+    if (event.touches.length !== 1 || target?.closest("[data-feed-chrome], button, input, [role='slider']")) return;
+    touchActive = true;
     const t = event.touches[0];
     touchStartY = t.clientY;
     touchStartX = t.clientX;
@@ -681,7 +724,7 @@
   }
 
   function onTouchMove(event: TouchEvent): void {
-    if (event.touches.length !== 1) return;
+    if (!touchActive || event.touches.length !== 1) return;
     const t = event.touches[0];
     const dy = t.clientY - touchStartY;
     const dx = t.clientX - touchStartX;
@@ -708,12 +751,20 @@
     return false;
   }
 
+  function cancelTouch(): void {
+    touchActive = false;
+    dragging = false;
+    dragOffsetPx = 0;
+  }
+
   function onTouchEnd(event: TouchEvent): void {
-    if (!dragging) {
+    const wasActive = touchActive;
+    touchActive = false;
+    if (!wasActive || !dragging) {
       dragOffsetPx = 0;
       return;
     }
-    const dy = dragOffsetPx;
+    const dy = (event.changedTouches[0]?.clientY ?? touchStartY) - touchStartY;
     const elapsed = Math.max(1, performance.now() - touchStartTime);
     const velocity = dy / elapsed; // px/ms
     const vh = window.innerHeight || 1;
@@ -738,7 +789,7 @@
     // Tap toggles play/pause when the click landed on the video canvas
     // (not on overlay chrome).
     const target = event.target as HTMLElement | null;
-    if (target && target.closest("[data-feed-chrome]")) return;
+    if (target && target.closest("[data-feed-chrome], button, input, [role='slider']")) return;
     togglePlay();
   }
 
@@ -790,6 +841,7 @@
     ontouchstart={onTouchStart}
     ontouchmove={onTouchMove}
     ontouchend={onTouchEnd}
+    ontouchcancel={cancelTouch}
     onclick={onCanvasClick}
   >
     <div
@@ -864,7 +916,7 @@
       <!-- Bottom bar: progress + controls -->
       <div
         data-feed-chrome
-        style:display={(fetchError !== null || exhausted) && currentIndex >= queue.length - 1 ? "none" : undefined}
+        style:display={(fetchError !== null && currentIndex >= queue.length - 1) || feedComplete ? "none" : undefined}
         class="absolute bottom-0 inset-x-0 px-4 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] flex flex-col gap-3 bg-gradient-to-t from-black/70 to-transparent pointer-events-none"
       >
         {#if transportReady}
@@ -903,11 +955,14 @@
         </div>
         {:else}
           <p data-feed-playback-status role="status" class="m-0 text-sm text-white/90">
-            <span>{playbackError ? "Cannot play this video." : "Loading video…"}</span>
-            {#if playbackError}<span class="block text-xs text-white/70 mt-1">Try the next video or close feed.</span>{/if}
+            <span>{playFailed ? "Could not start playback." : playbackError ? "Cannot play this video." : "Loading video…"}</span>
+            <span class="block text-xs text-white/70 mt-1">Retry playback, try the next video, or close feed.</span>
           </p>
         {/if}
         <div class="flex items-center gap-2 pointer-events-auto">
+          {#if !transportReady}
+            <button type="button" data-feed-playback-retry aria-label="Retry playback" class="px-3 min-h-11 rounded-full bg-white/15 text-[13px] cursor-pointer" onclick={(event) => { event.stopPropagation(); retryPlayback(); }}>Retry</button>
+          {/if}
           <button
             type="button"
             data-feed-prev
@@ -1016,7 +1071,7 @@
         </div>
       {/if}
 
-      {#if exhausted && currentIndex >= queue.length - 1}
+      {#if feedComplete}
         <div
           data-feed-end
           class="absolute inset-0 grid place-items-center bg-black/85 px-6"

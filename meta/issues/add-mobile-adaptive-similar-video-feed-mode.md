@@ -64,3 +64,7 @@ This should be implemented as an adaptive local video browser, not a social feed
 ## Quality audit 2026-11-17
 
 - Confirmed from source: an empty lookahead sets `exhausted` (`Feed.svelte:470–473`), and the last queued video immediately gets the end overlay (`:1019–1040`) while playback controls are hidden (`:867`). This does not wait for playback to end. Separate candidate exhaustion from finished playback; keep controls until natural end or an explicit Next beyond the queue. Add a single-seed/empty-lookahead regression.
+
+## Audit fix progress
+
+The audit terminal-overlay defect is fixed: the final video keeps its controls until natural end or explicit Next beyond the queue. Single-seed and final-item browser checks pass. The broader remaining scope above stays open.
