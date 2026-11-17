@@ -107,10 +107,30 @@ const sampleVideos = Array.from({ length: 6 }, (_, i) => ({
   tags: i === 0 ? ["seed-only"] : i === 1 || i === 4 ? ["cat", "warm-tone", "rerank-target"] : ["video", `clip-${i}`],
 }));
 
+// Match libraryorder.Rank and the list API's unseen/rank/numeric-ID ordering.
+function fixtureLibraryPage(items, params, mediaType) {
+  const id = item => mediaType === "image" ? item.image_id : item.video_id;
+  const order = params.get("order");
+  const recent = new Set((params.get("recent_ids") || "").split(",").filter(Boolean).map(Number));
+  const seed = BigInt(params.get("seed") || 0);
+  const salt = mediaType === "image" ? 0x13579bdfn : 0x2468acen;
+  const mask = 2147483647n;
+  const rank = item => {
+    const x = (BigInt(id(item)) * 1103515245n + ((seed + salt) & mask)) & mask;
+    return Number(((x | (x >> 16n)) * 1103515245n + 12345n) & mask);
+  };
+  const rows = items.map(item => ({ ...item, random_rank: rank(item), recent: recent.has(id(item)) }));
+  rows.sort(order === "random"
+    ? (a, b) => Number(a.recent) - Number(b.recent) || a.random_rank - b.random_rank || id(a) - id(b)
+    : (a, b) => id(b) - id(a));
+  const offset = Number(params.get("offset") || 0), limit = Number(params.get("limit") || 24);
+  return rows.slice(offset, offset + limit);
+}
+
 const OVERLAP_PAGE_TWO_SIZE = 4;
 
 function overlapSearchHits(start, count) {
-  return sampleImages.slice(start, start + count).map((image, i) => ({
+  return liveImages().slice(start, start + count).map((image, i) => ({
     image_id: image.image_id,
     media_type: "image",
     preview_path: image.storage_path,
@@ -130,7 +150,7 @@ function overlapSearchHits(start, count) {
 }
 
 function searchResults(seedOffset = 0) {
-  const imageHits = sampleImages.slice(0, 10).map((image, i) => ({
+  const imageHits = sampleImages.slice(0, 10).filter((image) => !deletedImageIds.has(image.image_id)).map((image, i) => ({
     image_id: image.image_id,
     media_type: "image",
     preview_path: image.storage_path,
@@ -147,7 +167,7 @@ function searchResults(seedOffset = 0) {
     full_description: image.full_description,
     tags: image.tags,
   }));
-  const videoHits = sampleVideos.slice(0, 2).map((video, i) => ({
+  const videoHits = sampleVideos.slice(0, 2).filter((video) => !deletedVideoIds.has(video.video_id)).map((video, i) => ({
     image_id: video.image_id,
     video_id: video.video_id,
     media_type: "video",
@@ -170,7 +190,7 @@ function searchResults(seedOffset = 0) {
 
 function similarVideoResults(excludeIds) {
   const exclude = new Set(excludeIds);
-  return sampleVideos
+  return liveVideos()
     .filter((v) => !exclude.has(v.video_id))
     .map((video, i) => ({
       image_id: video.image_id,
@@ -218,6 +238,15 @@ const byImageRequests = [];
 let statusPolls = 0;
 let annotationPhase = "queued";
 const deletedImageIds = new Set();
+const deletedVideoIds = new Set();
+const liveImages = () => sampleImages.filter((image) => !deletedImageIds.has(image.image_id));
+const liveVideos = () => sampleVideos.filter((video) => !deletedVideoIds.has(video.video_id));
+
+function fixtureSearchPage(res, params, results) {
+  const offset = Number(params.get("offset") || 0);
+  const limit = Number(params.get("limit") || 24);
+  jsonResponse(res, 200, { results: results.slice(offset, offset + limit), total: results.length, debug: { duration_ms: 12 } });
+}
 let statsServed = 0;
 let reannotateCount = 0;
 let deleteCount = 0;
@@ -299,6 +328,7 @@ function visibleMemberships(id, includeNSFW) {
   return memberships.get(id).map((m) => m.kind === "image"
     ? { media_type: "image", image: sampleImages.find((i) => i.image_id === m.id) }
     : { media_type: "video", video: sampleVideos.find((v) => v.video_id === m.id) })
+    .filter((item) => item.image ? !deletedImageIds.has(item.image.image_id) : item.video && !deletedVideoIds.has(item.video.video_id))
     .filter((item) => includeNSFW || !(item.image ?? item.video).tags?.some((tag) => tag.toLowerCase() === "nsfw"));
 }
 async function collectionAPI(req, res, url) {
@@ -376,7 +406,7 @@ const server = createServer(async (req, res) => {
       statsServed += 1;
       jsonResponse(res, 200, {
         images_total: sampleImages.length + 18,
-        standalone_images_total: sampleImages.length,
+        standalone_images_total: liveImages().length,
         video_frame_images_total: 18,
         videos_total: 7,
         queue: {
@@ -489,12 +519,12 @@ const server = createServer(async (req, res) => {
       const seed = url.searchParams.get("seed") || "";
       imagesRequests.push({ limit, offset, order, seed });
       jsonResponse(res, 200, {
-        images: sampleImages.slice(offset, offset + limit).map((image) => ({
+        images: fixtureLibraryPage(liveImages(), url.searchParams, "image").map((image) => ({
           ...image,
           annotation_state: image.image_id === 1007 ? "queued" : "done",
           annotation_updated_at: image.image_id === 1007 ? "" : "2026-01-01 00:00:00",
         })),
-        total: sampleImages.length,
+        total: liveImages().length,
       });
       return;
     }
@@ -505,8 +535,8 @@ const server = createServer(async (req, res) => {
       const seed = url.searchParams.get("seed") || "";
       videosRequests.push({ limit, offset, order, seed });
       jsonResponse(res, 200, {
-        videos: sampleVideos.slice(offset, offset + limit),
-        total: sampleVideos.length,
+        videos: fixtureLibraryPage(liveVideos(), url.searchParams, "video"),
+        total: liveVideos().length,
       });
       return;
     }
@@ -525,11 +555,7 @@ const server = createServer(async (req, res) => {
         jsonResponse(res, 200, { results: page, total: PAGE_SIZE + OVERLAP_PAGE_TWO_SIZE, debug: { duration_ms: 3 } });
         return;
       }
-      jsonResponse(res, 200, {
-        results: searchResults(),
-        total: 12,
-        debug: { duration_ms: 12 },
-      });
+      fixtureSearchPage(res, url.searchParams, searchResults());
       return;
     }
     if (url.pathname === "/api/search/similar-videos") {
@@ -581,19 +607,16 @@ const server = createServer(async (req, res) => {
       let bytes = 0;
       for await (const chunk of req) bytes += chunk.length;
       byImageRequests.push({ bytes, limit: url.searchParams.get("limit") });
-      jsonResponse(res, 200, { results: searchResults().slice(0, 5), total: 5, debug: { duration_ms: 9 } });
+      fixtureSearchPage(res, url.searchParams, searchResults().slice(0, 5));
       return;
     }
     if (url.pathname === "/api/search/similar") {
       const seed = Number(url.searchParams.get("image_id") || 0);
-      jsonResponse(res, 200, {
-        results: searchResults().slice(0, 6).map((r, idx) => ({
-          ...r,
-          is_anchor: idx === 0,
-          image_id: idx === 0 ? seed : r.image_id,
-        })),
-        total: 6,
-      });
+      fixtureSearchPage(res, url.searchParams, searchResults().slice(0, 6).map((r, idx) => ({
+        ...r,
+        is_anchor: idx === 0,
+        image_id: idx === 0 ? seed : r.image_id,
+      })));
       return;
     }
     if (url.pathname === "/api/search/tags") {
@@ -602,15 +625,12 @@ const server = createServer(async (req, res) => {
       const offset = Number(url.searchParams.get("offset") || 0);
       const limit = Number(url.searchParams.get("limit") || 24);
       tagSearchRequests.push({ tags, mode, offset, limit });
-      jsonResponse(res, 200, {
-        results: searchResults().map((r) => ({
-          ...r,
-          search_source: "tag",
-          distance: 0,
-          tags: Array.from(new Set([...(r.tags || []), ...tags])),
-        })),
-        total: 12,
-      });
+      fixtureSearchPage(res, url.searchParams, searchResults().map((r) => ({
+        ...r,
+        search_source: "tag",
+        distance: 0,
+        tags: Array.from(new Set([...(r.tags || []), ...tags])),
+      })));
       return;
     }
     if (url.pathname === "/api/media/status") {
@@ -631,7 +651,7 @@ const server = createServer(async (req, res) => {
     }
     if (/^\/api\/images\/\d+$/.test(url.pathname) && req.method === "GET") {
       const imageId = Number(url.pathname.split("/").pop());
-      const image = sampleImages.find((entry) => entry.image_id === imageId);
+      const image = liveImages().find((entry) => entry.image_id === imageId);
       if (!image) {
         jsonResponse(res, 404, { error: "image not found" });
         return;
@@ -664,7 +684,7 @@ const server = createServer(async (req, res) => {
     }
     if (/^\/api\/images\/\d+$/.test(url.pathname) && req.method === "PATCH") {
       const imageId = Number(url.pathname.split("/").pop());
-      const image = sampleImages.find((entry) => entry.image_id === imageId);
+      const image = liveImages().find((entry) => entry.image_id === imageId);
       if (!image) {
         jsonResponse(res, 404, { error: "image not found" });
         return;
@@ -695,7 +715,7 @@ const server = createServer(async (req, res) => {
       for (const [id, items] of memberships) {
         memberships.set(id, items.filter((item) => item.kind !== kind || item.id !== mediaId));
       }
-      if (url.pathname.startsWith("/api/images/")) deletedImageIds.add(Number(url.pathname.split("/").pop()));
+      (kind === "image" ? deletedImageIds : deletedVideoIds).add(mediaId);
       res.writeHead(204);
       res.end();
       return;
@@ -856,7 +876,13 @@ async function assertThumbnailFallback(page, selector, requestedMedia) {
 let browser;
 try {
   browser = await chromium.launch();
-  if (process.env.ATELIER_SETTINGS_ONLY) {
+  if (process.env.ATELIER_SAFETY_ONLY) {
+    const { safetyChecks } = await import("./atelier_safety_test.mjs");
+    await safetyChecks(browser, baseURL);
+  } else if (process.env.ATELIER_RESULTS_ONLY) {
+    const { resultStateChecks } = await import("./atelier_result_state_test.mjs");
+    await resultStateChecks(browser, baseURL);
+  } else if (process.env.ATELIER_SETTINGS_ONLY) {
     await settingsDraftChecks(browser, baseURL, settingsState);
   } else if (process.env.ATELIER_LIGHTBOX_ONLY) {
     await lightboxChecks(browser, baseURL, sampleImages);
@@ -866,10 +892,14 @@ try {
         await settingsDraftChecks(browser, baseURL, settingsState);
         await smokeChecks(browser);
       }
-      await navigationChecks(browser, baseURL);
+      await navigationChecks(browser, baseURL, liveImages().length + liveVideos().length);
     }
     await healthChecks(browser, baseURL);
     await replacementScopeChecks(browser, baseURL);
+    const { resultStateChecks } = await import("./atelier_result_state_test.mjs");
+    await resultStateChecks(browser, baseURL);
+    const { safetyChecks } = await import("./atelier_safety_test.mjs");
+    await safetyChecks(browser, baseURL);
   }
 } finally {
   if (browser) await browser.close();
@@ -934,7 +964,6 @@ async function smokeChecks(browser) {
   const firstImageId = Number((await firstImagePin.getAttribute("data-pin-key")).split(":")[1]);
   await assertImageThumbnail(page, firstImagePin, sampleImages.find((image) => image.image_id === firstImageId), requestedMedia, true);
 
-  await assertThumbnailFallback(page, '[data-pin-key="image:1013"]', requestedMedia);
   await page.evaluate(() => window.scrollTo(0, 0));
 
   // 1a*. The quick-row signals horizontal overflow and supports wheel
@@ -995,6 +1024,11 @@ async function smokeChecks(browser) {
       `expected initial library request to include seeded random videos, got ${JSON.stringify(initialVideosRequest)}`,
     );
   }
+
+  // The corrupt thumbnail is a named fixture, not a guaranteed shuffle hit.
+  await page.goto(`${baseURL}/?q=overlap`, { waitUntil: "networkidle" });
+  await assertThumbnailFallback(page, '[data-pin-key="image:1013"]', requestedMedia);
+  await page.goto(baseURL, { waitUntil: "networkidle" });
 
   // Library view no longer renders the stats pane inline — it now lives on
   // its own page reachable from the Rail.
@@ -1130,6 +1164,17 @@ async function smokeChecks(browser) {
     );
   }
 
+  // All six fixture videos were just displayed. Clear recent history and use a
+  // known seed for this mixed-page check; All media need not mix every page.
+  await page.evaluate(() => {
+    localStorage.removeItem("atelier.library.recent.v1");
+    const original = crypto.getRandomValues.bind(crypto);
+    crypto.getRandomValues = array => {
+      crypto.getRandomValues = original;
+      array[0] = 12345;
+      return array;
+    };
+  });
   const allMediaImageStart = imagesRequests.length;
   const allMediaVideoStart = videosRequests.length;
   await mediaSelect.selectOption("all");
@@ -1504,6 +1549,14 @@ async function smokeChecks(browser) {
     throw new Error(`expected first Feed advance to land on clip-1, got ${JSON.stringify(firstCandidateSrc)}`);
   }
 
+  // pause() can reject the pending native play() while media is held. Recover
+  // through the public Retry action with a successful play fixture before
+  // asserting synthetic playing state; a play event alone is not recovery.
+  await page.locator('video[data-feed-current="true"]').evaluate((video) => {
+    video.play = () => Promise.resolve();
+  });
+  await page.locator("[data-feed-playback-retry]").click();
+
   // Synthetic playback events classify the current item as positive and should
   // affect only a later lookahead request, not the current/next queue entries.
   await page.evaluate(() => {
@@ -1608,14 +1661,17 @@ async function smokeChecks(browser) {
     lightboxStartIndex,
     { timeout: 5000 },
   );
-  if (lightboxStartIndex === 0) {
-    if (!(await page.locator("[data-lightbox-prev]").isDisabled())) {
-      throw new Error("expected prev control to be disabled on the first result");
-    }
-  }
   if (await page.locator("[data-lightbox-next]").isDisabled()) {
     throw new Error("expected next control to be enabled mid-list");
   }
+  for (let index = lightboxStartIndex; index > 0; index -= 1) {
+    await page.locator("[data-lightbox-prev]").click();
+    await page.waitForFunction(
+      (expected) => Number(document.querySelector("[data-lightbox]")?.getAttribute("data-lightbox-index")) === expected,
+      index - 1,
+    );
+  }
+  assert(await page.locator("[data-lightbox-prev]").isDisabled(), "Previous is disabled on the first result");
   await page.keyboard.press("Escape");
   await page.locator("[data-lightbox]").waitFor({ state: "hidden", timeout: 5000 });
 
@@ -1734,7 +1790,8 @@ async function smokeChecks(browser) {
     {},
     { timeout: 5000 },
   );
-  await page.locator('[data-pin][data-pin-key="image:1000"] [data-pin-media]').click();
+  const focusOpener = page.locator("[data-pin-media]").first();
+  await focusOpener.click();
   await page.locator("[data-lightbox]").waitFor({ state: "visible", timeout: 5000 });
   const focusInsideOnOpen = await page.evaluate(
     () => Boolean(document.querySelector("[data-lightbox]")?.contains(document.activeElement)),
@@ -1753,10 +1810,7 @@ async function smokeChecks(browser) {
   }
   await page.keyboard.press("Escape");
   await page.locator("[data-lightbox]").waitFor({ state: "hidden", timeout: 5000 });
-  const focusRestored = await page.evaluate(() => {
-    const active = document.activeElement;
-    return Boolean(active && active.closest("[data-pin]"));
-  });
+  const focusRestored = await focusOpener.evaluate((opener) => opener === document.activeElement);
   if (!focusRestored) {
     throw new Error("expected focus to return to the opening pin after the lightbox closes");
   }
@@ -1789,8 +1843,9 @@ async function smokeChecks(browser) {
     throw new Error(`expected results to start within the top third of a phone viewport, got top ${resultsTop}px`);
   }
 
-  // image:1000 carries the deliberately long title, which the layout and
-  // title-clamp checks below depend on.
+  // image:1000 carries the deliberately long title. Use a stable search
+  // scope for this named fixture rather than assuming it is in the shuffle.
+  await page.goto(`${baseURL}/?q=cat`, { waitUntil: "networkidle" });
   await page.locator('[data-pin][data-pin-key="image:1000"]').waitFor({ state: "attached", timeout: 5000 });
   await page.locator('[data-pin][data-pin-key="image:1000"] [data-pin-media]').click();
   await page.locator("[data-lightbox]").waitFor({ state: "visible", timeout: 5000 });
@@ -1850,7 +1905,7 @@ async function smokeChecks(browser) {
 
   // 5c. Desktop lightbox close button must not overlap the title even when
   //     the title wraps to multiple lines in the narrow description column.
-  await page.locator('[data-pin-media]').first().click();
+  await page.locator('[data-pin-key="image:1000"] [data-pin-media]').click();
   await page.locator("[data-lightbox]").waitFor({ state: "visible", timeout: 5000 });
   const desktopOverlap = await page.evaluate(() => {
     const lightbox = document.querySelector("[data-lightbox]");
@@ -1898,8 +1953,12 @@ async function smokeChecks(browser) {
   await page.keyboard.press("Escape");
   await page.locator("[data-lightbox]").waitFor({ state: "hidden", timeout: 5000 });
 
+  // Use a stable search scope for the named media action checks, not the
+  // shuffled library's first page. Keep image 1000/1001 for later checks.
+  await page.goto(`${baseURL}/?q=actions`, { waitUntil: "networkidle" });
+
   // 6. Pin overflow menu — Re-annotate hits the API; Delete drops the pin.
-  const targetPin = page.locator("[data-pin]").first();
+  const targetPin = page.locator('[data-pin-key="image:1009"]');
   const beforeFirst = await targetPin.evaluate((el) => el.getAttribute("data-pin-anchor"));
   if (beforeFirst === "true") {
     throw new Error("smoke test assumed first library pin is not an anchor");
@@ -1940,7 +1999,8 @@ async function smokeChecks(browser) {
 
   // Delete asks via the in-app confirmation dialog, not window.confirm
   // (meta/issues/090). Cancel leaves the pin untouched...
-  const targetPin2 = page.locator("[data-pin]").first();
+  const targetKey = await targetPin.getAttribute("data-pin-key");
+  const targetPin2 = page.locator(`[data-pin-key="${targetKey}"]`);
   await targetPin2.hover();
   await targetPin2.locator('[data-pin-action="more"]').click();
   await targetPin2.locator('[data-pin-menu="delete"]').click();
@@ -1958,12 +2018,12 @@ async function smokeChecks(browser) {
   await targetPin2.locator('[data-pin-action="more"]').click();
   await targetPin2.locator('[data-pin-menu="delete"]').click();
   await page.locator("[data-confirm-dialog]").waitFor({ state: "visible", timeout: 5000 });
+  const refreshedCards = page.waitForResponse((response) => response.url().includes("/api/search/text?") && response.request().method() === "GET");
   await page.locator("[data-confirm-accept]").click();
-  await page.waitForFunction(
-    (initial) => document.querySelectorAll("[data-pin]").length === initial - 1,
-    initialCount,
-    { timeout: 5000 },
-  );
+  await refreshedCards;
+  await targetPin2.waitFor({ state: "detached", timeout: 5000 });
+  await page.waitForFunction((n) => document.querySelectorAll("[data-pin]").length === n, searchResults().length);
+  assert(deletedImageIds.has(Number(targetKey.split(":")[1])), "card Delete must remove the actual server record");
   if (deleteCount !== 1) {
     throw new Error(`expected one DELETE, got ${deleteCount}`);
   }
@@ -2002,19 +2062,19 @@ async function smokeChecks(browser) {
   if (cardNSFW !== "true") {
     throw new Error("expected the lightbox NSFW flag to reflect on the underlying card");
   }
-  const countBeforeLightboxDelete = await page.locator("[data-pin]").count();
+  const lightboxDeleteKey = "image:1003";
   await page.locator('[data-pin][data-pin-key="image:1003"] [data-pin-media]').click();
   await page.locator("[data-lightbox]").waitFor({ state: "visible", timeout: 5000 });
   await page.locator("[data-lightbox-more]").click();
   await page.locator('[data-lightbox-action="delete"]').click();
   await page.locator("[data-confirm-dialog]").waitFor({ state: "visible", timeout: 5000 });
+  const refreshedLightboxCards = page.waitForResponse((response) => response.url().includes("/api/search/text?") && response.request().method() === "GET");
   await page.locator("[data-confirm-accept]").click();
   await page.locator("[data-lightbox]").waitFor({ state: "hidden", timeout: 5000 });
-  await page.waitForFunction(
-    (before) => document.querySelectorAll("[data-pin]").length === before - 1,
-    countBeforeLightboxDelete,
-    { timeout: 5000 },
-  );
+  await refreshedLightboxCards;
+  await page.locator(`[data-pin-key="${lightboxDeleteKey}"]`).waitFor({ state: "detached", timeout: 5000 });
+  await page.waitForFunction((n) => document.querySelectorAll("[data-pin]").length === n, searchResults().length);
+  assert(deletedImageIds.has(1003), "lightbox Delete must remove the server record");
   if (deleteCount !== 2) {
     throw new Error(`expected a second DELETE from the lightbox, got ${deleteCount}`);
   }
@@ -2955,21 +3015,25 @@ async function collectionChecks(browser) {
   // and changing detail IDs never reuses the previous collection's data.
   const paged = { id: nextCollectionId++, name: "Paged", created_at: new Date().toISOString() };
   collections.unshift(paged);
-  memberships.set(paged.id, sampleImages.slice(10, 65).map((image) => ({ kind: "image", id: image.image_id })));
+  const pagedImages = liveImages().filter((image) => image.image_id >= 1010).slice(0, 55);
+  const lastPagedKey = `image:${pagedImages.at(-1).image_id}`;
+  const nextLastPagedKey = `image:${pagedImages.at(-2).image_id}`;
+  const firstPagedKey = `image:${pagedImages[0].image_id}`;
+  memberships.set(paged.id, pagedImages.map((image) => ({ kind: "image", id: image.image_id })));
   await page.goto(`${baseURL}/?view=collection&collection_id=${paged.id}`, { waitUntil: "networkidle" });
   assert(await page.locator("[data-pin]").count() === 48, "collection first page uses existing masonry page size");
   await page.getByRole("button", { name: /Load more/ }).click();
-  await page.locator('[data-pin-key="image:1064"]').waitFor();
+  await page.locator(`[data-pin-key="${lastPagedKey}"]`).waitFor();
   assert(await page.locator("[data-pin]").count() === 55, "collection appends second page");
   const pageRequest = collectionRequests.find((r) => r.path === `/api/collections/${paged.id}/items` && r.query.includes("offset=48"));
   assert(pageRequest, "collection items must paginate using API offset");
-  await openPicker("image:1064");
+  await openPicker(lastPagedKey);
   await page.getByRole("checkbox", { name: "Paged", exact: true }).click();
   await page.waitForFunction(() => document.querySelector('[data-collection-picker] [role="status"]')?.textContent?.includes("Removed"));
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector("[data-results-meta]")?.textContent?.includes("54 results"));
   await page.getByRole("button", { name: /Load more/ }).click();
-  await page.locator('[data-pin-key="image:1063"]').waitFor();
+  await page.locator(`[data-pin-key="${nextLastPagedKey}"]`).waitFor();
   assert(await page.locator("[data-pin]").count() === 54, "removal refresh resets offset and does not skip items");
   await page.locator('[data-rail-item="collections"]').click();
   await page.getByRole("button", { name: "Browse From picker", exact: true }).click();
@@ -2988,7 +3052,7 @@ async function collectionChecks(browser) {
   assert(await page.locator("h1").textContent() === "Collections", "late detail does not replace management view");
   assert(await page.locator("[data-pin]").count() === 0, "late detail does not leak pins into management");
   await page.getByRole("button", { name: "Browse Paged", exact: true }).click();
-  await page.locator('[data-pin-key="image:1010"]').waitFor();
+  await page.locator(`[data-pin-key="${firstPagedKey}"]`).waitFor();
 
   // Detail list failure is explicit rather than an empty success.
   collectionFailure = `/api/collections/${paged.id}/items`;
@@ -2996,7 +3060,7 @@ async function collectionChecks(browser) {
   await page.locator("[data-results-meta]").filter({ hasText: "The library couldn’t complete this request. Try again in a moment." }).waitFor();
   assert(await page.locator("[data-pin]").count() === 0, "failed detail must not retain stale results");
   await page.reload({ waitUntil: "networkidle" });
-  await page.locator('[data-pin-key="image:1010"]').waitFor();
+  await page.locator(`[data-pin-key="${firstPagedKey}"]`).waitFor();
   // Review regression: management remains mounted under Rail Feed. Creating
   // through the picker must invalidate that already-visible collection list.
   await page.goto(`${baseURL}/?view=collections`, { waitUntil: "networkidle" });
@@ -3108,6 +3172,10 @@ async function collectionChecks(browser) {
       : { json: { results: [], total: 0 } }));
     await page.goto(`${baseURL}/?q=cat`, { waitUntil: "networkidle" });
     await page.locator('[data-pin-key="video:200"] [data-pin-action="feed"]').click();
+    if (!failed) {
+      assert(await page.locator("[data-feed-end]").count() === 0, "empty candidates must not cover the seed");
+      await page.locator("[data-feed-next]:not([disabled])").click();
+    }
     await page.locator(failed ? "[data-feed-error]" : "[data-feed-end]").waitFor();
     await page.locator("[data-feed-save]").click();
     await page.locator("[data-collection-picker]").waitFor();

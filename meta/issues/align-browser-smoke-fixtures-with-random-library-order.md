@@ -25,3 +25,7 @@ The broad smoke API returns no random_rank values. The current merge therefore t
 `scripts/ui_smoke_test_atelier.mjs:63–108,484–510,1143–1151`; `frontend/src/lib/library.ts:42–46`; `App.svelte:290–306`. Reproduced broad-suite timeout at line 1143. Distinct from the existing visual-search-rank/masonry issue.
 
 Found in [the application quality audit](../../docs/reviews/2026-11-17-app-quality-audit.md).
+
+## Resolution
+
+Fixtures follow seeded random ranks and recent-history ordering, apply server-side deletion, and honor pagination. Named-item checks use stable scopes; navigation still checks the first-result boundary unconditionally. The complete integrated browser suite passes beyond the original mixed-page failure.

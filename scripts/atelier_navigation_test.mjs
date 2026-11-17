@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 
 // Local fixture server only; deliberately isolated from the main smoke's preferences.
-export async function navigationChecks(browser, baseURL) {
+export async function navigationChecks(browser, baseURL, totalResults = 150) {
   const page = await browser.newPage({
     viewport: { width: 1280, height: 900 },
   });
@@ -32,7 +32,7 @@ export async function navigationChecks(browser, baseURL) {
     );
     assert.match(
       await page.locator("[data-results-meta]").innerText(),
-      /Visible results: 48.*150 results/,
+      new RegExp(`Visible results: 48.*${totalResults} results`),
     );
     for (const name of [
       "library",
