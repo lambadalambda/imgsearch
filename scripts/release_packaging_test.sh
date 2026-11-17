@@ -75,3 +75,12 @@ assert_not_contains "${release_workflow}" 'default 8B Qwen'
 assert_not_contains "${release_workflow}" 'default 2B Qwen'
 
 echo "ok"
+
+# Delivered checksums must work after the archive is moved off the build runner.
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+mkdir -p "$scratch/build" "$scratch/download"
+printf archive > "$scratch/build/package.tar.gz"
+bash "$repo_root/scripts/write_release_checksum.sh" "$scratch/build/package.tar.gz"
+mv "$scratch/build/"* "$scratch/download/"
+(cd "$scratch/download" && shasum -a 256 -c package.tar.gz.sha256)

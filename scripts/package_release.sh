@@ -351,10 +351,6 @@ esac
 mkdir -p "${repo_root}/${dist_dir}"
 tar -C "${repo_root}/${dist_dir}" -czf "${repo_root}/${dist_dir}/${archive_name}.tar.gz" "${pkg_name}"
 
-if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "${repo_root}/${dist_dir}/${archive_name}.tar.gz" > "${repo_root}/${dist_dir}/${archive_name}.tar.gz.sha256"
-else
-  shasum -a 256 "${repo_root}/${dist_dir}/${archive_name}.tar.gz" > "${repo_root}/${dist_dir}/${archive_name}.tar.gz.sha256"
-fi
+bash "${repo_root}/scripts/write_release_checksum.sh" "${repo_root}/${dist_dir}/${archive_name}.tar.gz"
 
 echo "packaged ${repo_root}/${dist_dir}/${pkg_name}.tar.gz"
