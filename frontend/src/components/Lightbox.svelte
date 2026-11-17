@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import type { Pin } from "../lib/types";
   import { lightboxPin, pins, collectionPickerTarget, openCollectionPicker, setSimilar, setTagSearch } from "../lib/stores";
   import { formatDuration } from "../lib/utils";
   import { relativeMatchLabel } from "../lib/searchPresentation";
@@ -16,7 +17,7 @@
   const actions = createMediaActions();
   const actionPending = actions.pending;
   const actionError = actions.error;
-  let confirmingDelete = $state(false);
+  let deleteTarget = $state.raw<Pin | null>(null);
 
   function nsfwAction() {
     if ($lightboxPin) void actions.flagNSFW($lightboxPin);
@@ -27,8 +28,9 @@
   }
 
   async function confirmDelete() {
-    confirmingDelete = false;
-    if ($lightboxPin) await actions.remove($lightboxPin);
+    const target = deleteTarget;
+    deleteTarget = null;
+    if (target) await actions.remove(target);
   }
 
   // Manual title and tag editing (meta/issues/110).
@@ -105,11 +107,11 @@
   const canNext = $derived(pinIndex >= 0 && pinIndex < $pins.length - 1);
 
   function showPrev() {
-    if (canPrev) lightboxPin.set($pins[pinIndex - 1]);
+    if (!deleteTarget && canPrev) lightboxPin.set($pins[pinIndex - 1]);
   }
 
   function showNext() {
-    if (canNext) lightboxPin.set($pins[pinIndex + 1]);
+    if (!deleteTarget && canNext) lightboxPin.set($pins[pinIndex + 1]);
   }
 
   function searchTag(tag: string) {
@@ -135,7 +137,7 @@
   });
 
   function onKey(event: KeyboardEvent) {
-    if (!$lightboxPin || $collectionPickerTarget) return;
+    if (!$lightboxPin || $collectionPickerTarget || deleteTarget) return;
     // A focused <video controls> owns the arrow keys for seeking.
     const target = event.target instanceof HTMLElement ? event.target : null;
     const onVideo = target?.tagName === "VIDEO";
@@ -410,7 +412,7 @@
             type="button"
             data-lightbox-action="delete"
             disabled={$actionPending}
-            onclick={() => (confirmingDelete = true)}
+            onclick={() => (deleteTarget = pin)}
             class="px-[14px] py-[9px] bg-surface text-bad border border-bad/40 rounded-full text-[13.5px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-[color-mix(in_oklab,#f4d8d6_60%,white_40%)] disabled:opacity-50 disabled:cursor-default"
           >
             Delete…
@@ -427,12 +429,13 @@
     </div>
   </div>
 
-  {#if confirmingDelete}
+  {#if deleteTarget}
     <ConfirmDialog
-      title={`Delete this ${pin.mediaType === "video" ? "video" : "image"}?`}
-      detail={pin.filename}
+      title={`Delete this ${deleteTarget.mediaType === "video" ? "video" : "image"}?`}
+      detail={deleteTarget.filename}
+      note="This removes the item from the library. Stored files remain on disk. The library removal cannot be undone."
       onconfirm={confirmDelete}
-      oncancel={() => (confirmingDelete = false)}
+      oncancel={() => (deleteTarget = null)}
     />
   {/if}
 {/if}

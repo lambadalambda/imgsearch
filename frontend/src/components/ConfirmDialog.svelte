@@ -1,5 +1,16 @@
 <script lang="ts">
-  import { focusTrap } from "../lib/focus";
+  let dialog: HTMLDialogElement;
+  function openModal(node: HTMLDialogElement) {
+    dialog = node;
+    node.showModal();
+    return { destroy() { node.close(); } };
+  }
+
+  function finish(callback: () => void) {
+    // Close while still connected so native focus return precedes removal.
+    dialog.close();
+    callback();
+  }
 
   interface Props {
     title: string;
@@ -14,32 +25,24 @@
 
   let { title, detail, confirmLabel = "Delete", note = "This cannot be undone.", onconfirm, oncancel }: Props = $props();
 
-  function onKey(event: KeyboardEvent) {
-    if (event.key === "Escape") {
-      // Keep the Escape from also closing whatever opened this dialog.
-      event.stopPropagation();
-      oncancel();
-    }
-  }
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
+<dialog
+  use:openModal
   data-confirm-dialog
   role="alertdialog"
-  aria-modal="true"
   aria-label={title}
-  tabindex="-1"
-  class="fixed inset-0 z-[1500] grid place-items-center bg-black/[0.55] p-6 backdrop-blur-sm"
+  class="fixed inset-0 m-0 h-full max-h-none w-full max-w-none border-0 text-inherit open:grid place-items-center bg-black/[0.55] p-6 backdrop-blur-sm"
   onclick={(event) => {
     event.stopPropagation();
-    if (event.target === event.currentTarget) oncancel();
+    if (event.target === event.currentTarget) finish(oncancel);
   }}
-  onkeydown={onKey}
+  onkeydown={(event) => event.stopPropagation()}
+  oncancel={(event) => { event.preventDefault(); finish(oncancel); }}
 >
   <div
-    use:focusTrap
     class="w-[min(420px,calc(100vw-32px))] bg-surface rounded-[16px] shadow-elev p-5 flex flex-col gap-3"
   >
     <h2 class="m-0 font-display text-[19px] font-semibold text-ink leading-snug">{title}</h2>
@@ -53,7 +56,7 @@
       <button
         type="button"
         data-confirm-cancel
-        onclick={oncancel}
+        onclick={() => finish(oncancel)}
         class="px-[14px] py-[9px] bg-surface text-ink-2 border border-line-2 rounded-full text-[13.5px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-surface-2"
       >
         Cancel
@@ -61,11 +64,16 @@
       <button
         type="button"
         data-confirm-accept
-        onclick={onconfirm}
+        onclick={() => finish(onconfirm)}
         class="px-[14px] py-[9px] bg-bad text-[#fffdf8] border border-bad rounded-full text-[13.5px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-[#8c2d2d]"
       >
         {confirmLabel}
       </button>
     </div>
   </div>
-</div>
+</dialog>
+
+<style>
+  dialog:modal { overscroll-behavior: contain; }
+  dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
+</style>

@@ -37,6 +37,8 @@
 
   let rows = $state<Row[]>([]);
   let uploading = $state(false);
+  let readingFolder = $state(false);
+  let session = 0;
   let dragOver = $state(false);
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
@@ -51,6 +53,8 @@
 
   function close(): void {
     // Closing mid-run cancels it: an unbounded import must not trap the user.
+    session += 1;
+    readingFolder = false;
     controller?.abort();
     closeUpload();
     rows = [];
@@ -77,7 +81,7 @@
   }
 
   function addCandidates(incoming: UploadCandidate[], emptyMessage?: string): void {
-    if (uploading) return;
+    if (uploading || readingFolder) return;
     notice = null;
     error = null;
     summary = null;
@@ -129,7 +133,7 @@
   }
 
   function removeRow(id: number): void {
-    if (uploading) return;
+    if (uploading || readingFolder) return;
     rows = rows.filter((row) => row.id !== id);
   }
 
@@ -166,14 +170,14 @@
     if (!hasFiles(event)) return;
     // Always keep the browser from opening the dropped file, even mid-run.
     event.preventDefault();
-    if (uploading) return;
+    if (uploading || readingFolder) return;
     dragOver = true;
   }
 
   function onDragOver(event: DragEvent): void {
     if (!hasFiles(event)) return;
     event.preventDefault();
-    if (uploading) return;
+    if (uploading || readingFolder) return;
     dragOver = true;
   }
 
@@ -185,7 +189,7 @@
     if (!hasFiles(event)) return;
     event.preventDefault();
     dragOver = false;
-    if (uploading) return;
+    if (uploading || readingFolder) return;
     const transfer = event.dataTransfer;
     if (!transfer) return;
     // items (unlike files) expose folder entries, so a dropped folder is
@@ -196,7 +200,16 @@
       getAsFile: () => item.getAsFile(),
     }));
     if (items.length > 0) {
-      addCandidates(await collectDroppedCandidates(items), NOTHING_SUPPORTED);
+      const dropSession = session;
+      readingFolder = true;
+      try {
+        const candidates = await collectDroppedCandidates(items);
+        if (dropSession !== session || !$uploadOpen) return;
+        readingFolder = false;
+        addCandidates(candidates, NOTHING_SUPPORTED);
+      } finally {
+        if (dropSession === session) readingFolder = false;
+      }
       return;
     }
     if (transfer.files) addFiles(transfer.files);
@@ -217,7 +230,7 @@
 
   async function submit(): Promise<void> {
     const pending = rows.filter((r) => r.state === "pending");
-    if (pending.length === 0 || uploading) return;
+    if (pending.length === 0 || uploading || readingFolder) return;
     const oversized = pending.find((r) => r.file.size > uploadLimitFor(r.file).limitBytes);
     if (oversized) {
       const { mediaType, limitBytes } = uploadLimitFor(oversized.file);
@@ -370,7 +383,7 @@
         <button
           type="button"
           data-upload-dropzone
-          disabled={uploading}
+          disabled={uploading || readingFolder}
           onclick={pickClick}
           ondragenter={onDragEnter}
           ondragover={onDragOver}
@@ -408,6 +421,7 @@
           <button
             type="button"
             data-upload-folder-trigger
+            disabled={readingFolder}
             onclick={pickFolderClick}
             class="self-start inline-flex items-center gap-1.5 px-3 py-1.5 bg-surface text-ink-2 border border-line-2 rounded-full text-[13px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-surface-2"
           >
@@ -489,7 +503,7 @@
         class="flex items-center justify-between gap-2 px-6 py-4 border-t border-line bg-bg-2"
       >
         <p data-upload-progress class="m-0 text-[12.5px] text-muted-2">
-          {#if progressLabel}{progressLabel}{:else if rows.length > 0}{rows.length} {rows.length === 1 ? "file" : "files"} selected{/if}
+          {#if readingFolder}Reading folder…{:else if progressLabel}{progressLabel}{:else if rows.length > 0}{rows.length} {rows.length === 1 ? "file" : "files"} selected{/if}
         </p>
         <div class="flex items-center gap-2">
           <button
@@ -504,7 +518,7 @@
             type="button"
             data-upload-submit
             onclick={submit}
-            disabled={uploading || pendingCount === 0}
+            disabled={uploading || readingFolder || pendingCount === 0}
             class="px-[14px] py-[9px] bg-ink text-[#fffdf8] border border-ink rounded-full text-[13.5px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-[#2d2924] disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {uploading

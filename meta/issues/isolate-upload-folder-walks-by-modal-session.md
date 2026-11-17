@@ -23,3 +23,7 @@ Closing Upload clears rows but does not invalidate an asynchronous dropped-folde
 `frontend/src/components/Upload.svelte:52–62,184–200`; `lib/uploadQueue.ts:177–215`. Source-confirmed asynchronous race; a delayed-entry fixture is still needed. No files were imported to production.
 
 Found in [the application quality audit](../../docs/reviews/2026-11-17-app-quality-audit.md).
+
+## Resolution
+
+Folder walks capture the modal generation; old results are ignored. Reading feedback blocks submission until the active walk completes. Delayed folder browser tests pass.
