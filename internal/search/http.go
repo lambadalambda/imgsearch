@@ -143,12 +143,11 @@ func (h *Handler) handleTextSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	limit := httputil.ParseLimitQuery(r, 20)
-	searchLimit := limit
-	if len(tagFilters) > 0 || !includeNSFW {
-		searchLimit = limit * 8
-		if searchLimit > 200 {
-			searchLimit = 200
-		}
+	// Video frames collapse into one result per video, even with NSFW shown.
+	// Use the same candidate window for both visibility settings.
+	searchLimit := limit * 8
+	if searchLimit > 200 {
+		searchLimit = 200
 	}
 	indexDebug := vectorindex.SearchDebug{}
 	searchCtx := vectorindex.WithSearchDebug(r.Context(), &indexDebug)

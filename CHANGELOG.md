@@ -3,6 +3,7 @@
 All notable changes to this project are tracked in this file.
 
 ## Unreleased
+- fix(search): keep text-search candidate counts the same with NSFW shown or hidden, so repeated video-frame matches do not leave the shown-NSFW results short.
 - fix(lightbox): fit portrait videos and their playback controls inside the viewer instead of clipping them below the media area. Size the viewer to the visible viewport, including mobile browser bars.
 - fix(ui): mix random library images and videos by a shared seeded rank instead of fixed alternation. New shuffles put the last 200 displayed library items after unseen items, with stable retries/load-more and unchanged NSFW totals. Mixed pagination now fetches complete prefixes beyond the API's 200-item page limit.
 - fix(upload): recover image and video uploads when SQLite has an unfinished transaction on its pooled connection. Retry the stuck `BEGIN` once, discard idle connections after failed commits or rollbacks, and keep the original upload error. Previously every upload could return HTTP 400 until the service restarted.

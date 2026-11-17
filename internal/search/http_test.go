@@ -95,10 +95,13 @@ type fakeIndex struct {
 
 func (f *fakeIndex) Upsert(context.Context, int64, int64, []float32) error { return nil }
 func (f *fakeIndex) Delete(context.Context, int64, int64) error            { return nil }
-func (f *fakeIndex) Search(ctx context.Context, _ int64, query []float32, _ int) ([]vectorindex.SearchHit, error) {
+func (f *fakeIndex) Search(ctx context.Context, _ int64, query []float32, limit int) ([]vectorindex.SearchHit, error) {
 	vectorindex.SetSearchDebug(ctx, f.debug)
 	f.searchCalls++
 	f.searchVec = append([]float32(nil), query...)
+	if limit > 0 && len(f.hits) > limit {
+		return f.hits[:limit], nil
+	}
 	return f.hits, nil
 }
 func (f *fakeIndex) SearchByImageID(ctx context.Context, _ int64, imageID int64, limit int) ([]vectorindex.SearchHit, error) {
@@ -172,6 +175,44 @@ VALUES
 		t.Fatalf("seed images: %v", err)
 	}
 	return dbConn
+}
+
+func TestTextSearchFillsUniqueMediaWithEitherNSFWSetting(t *testing.T) {
+	dbConn := setupSearchDB(t)
+	if _, err := dbConn.Exec(`
+INSERT INTO videos(id, sha256, original_name, storage_path, mime_type, duration_ms, width, height, frame_count)
+VALUES (7, 'coffee-video', 'coffee.mp4', 'videos/coffee', 'video/mp4', 8000, 720, 1280, 2);
+INSERT INTO video_frames(video_id, image_id, frame_index, timestamp_ms)
+VALUES (7, 1, 0, 1000), (7, 2, 1, 5000);
+INSERT INTO images(id, sha256, original_name, storage_path, mime_type, width, height)
+VALUES (3, 'coffee-image', 'coffee.jpg', 'images/coffee', 'image/jpeg', 100, 100);
+`); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(&Handler{
+		DB: dbConn, ModelID: 1, Embedder: &fakeEmbedder{textVec: []float32{1, 0}},
+		Index: &fakeIndex{hits: []vectorindex.SearchHit{
+			{ImageID: 1, ModelID: 1, Distance: 0.1},
+			{ImageID: 2, ModelID: 1, Distance: 0.2},
+			{ImageID: 3, ModelID: 1, Distance: 0.3},
+		}},
+	})
+	for _, mode := range []string{"0", "1"} {
+		t.Run("include_nsfw="+mode, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/search/text?q=coffee&limit=2&include_nsfw="+mode, nil))
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+			}
+			var resp SearchResponse
+			if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if len(resp.Results) != 2 || resp.Results[0].VideoID != 7 || resp.Results[1].ImageID != 3 {
+				t.Fatalf("want ranked video and standalone image, got %+v", resp.Results)
+			}
+		})
+	}
 }
 
 func TestTextSearchReturnsRankedResults(t *testing.T) {
