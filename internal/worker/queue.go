@@ -39,6 +39,11 @@ type Queue struct {
 	Annotator       embedder.ImageAnnotator
 	Transcriber     transcribe.VideoTranscriber
 	Index           vectorindex.VectorIndex
+	// ModelID enables missing transcript job reconciliation for this runtime model.
+	ModelID                   int64
+	transcriptionMu           sync.Mutex
+	transcriptionAvailable    bool
+	transcriptionReconciledAt time.Time
 }
 
 const reannotateImageMaxSideMultiplier = 2
@@ -105,12 +110,16 @@ func (q *Queue) ProcessOne(ctx context.Context, owner string) (bool, error) {
 }
 
 func (q *Queue) claimNext(ctx context.Context, owner string) (claimedJob, bool, error) {
+	available, err := q.transcriptionReady(ctx)
+	if err != nil {
+		return claimedJob{}, false, err
+	}
 	tx, err := q.beginTx(ctx)
 	if err != nil {
 		return claimedJob{}, false, fmt.Errorf("begin claim tx: %w", err)
 	}
 
-	kindFilter, orderBy := q.claimableKindSQL()
+	kindFilter, orderBy := q.claimableKindSQL(available)
 
 	var job claimedJob
 	err = tx.QueryRowContext(ctx, fmt.Sprintf(`
@@ -216,6 +225,10 @@ type claimLimits struct {
 // claimBatchWithLimits separates annotation slots from embedding batch size.
 // Only the dispatcher claims jobs; it never leases work to wait in a backlog.
 func (q *Queue) claimBatchWithLimits(ctx context.Context, owner string, limits claimLimits) ([]claimedJob, error) {
+	available, err := q.transcriptionReady(ctx)
+	if err != nil {
+		return nil, err
+	}
 	limit, annotationSlots := limits.batchSize, limits.annotationSlots
 	if limit <= 0 {
 		limit = 1
@@ -226,7 +239,7 @@ func (q *Queue) claimBatchWithLimits(ctx context.Context, owner string, limits c
 		return nil, fmt.Errorf("begin claim batch tx: %w", err)
 	}
 
-	kindFilter, orderBy := q.claimableKindSQL()
+	kindFilter, orderBy := q.claimableKindSQL(available)
 	annotationKinds := "kind IN ('annotate_image', 'annotate_video')"
 	if annotationSlots <= 0 {
 		kindFilter += " AND NOT (" + annotationKinds + ")"
@@ -1240,6 +1253,24 @@ func isNoAudioTranscriptError(err error) bool {
 }
 
 func (q *Queue) failOrRetry(ctx context.Context, job claimedJob, procErr error) error {
+	if job.Kind == jobkind.TranscribeVideo && errors.Is(procErr, transcribe.ErrUnavailable) {
+		res, err := q.DB.ExecContext(ctx, `UPDATE index_jobs
+SET state='pending', attempts=MAX(0, attempts-1), run_after=NULL,
+    leased_until=NULL, lease_owner=NULL, updated_at=datetime('now')
+WHERE id=? AND state='leased' AND lease_owner=? AND leased_until > datetime('now')`, job.ID, job.LeaseOwner)
+		if err != nil {
+			return fmt.Errorf("release unavailable job: %w", err)
+		}
+		rows, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			return ErrStaleClaim
+		}
+		return nil
+	}
+
 	nextState := "pending"
 	if job.Attempts >= job.MaxAttempts {
 		nextState = "failed"
@@ -1392,12 +1423,12 @@ func (q *Queue) startLeaseRenewer(ctx context.Context, jobs ...claimedJob) (cont
 	}
 }
 
-func (q *Queue) claimableKindSQL() (string, string) {
+func (q *Queue) claimableKindSQL(transcriptionAvailable bool) (string, string) {
 	embedImageKind := quoteJobKindSQL(jobkind.EmbedImage)
 	kinds := []string{embedImageKind}
 	orderParts := []string{fmt.Sprintf("WHEN %s THEN 0", embedImageKind)}
 	priority := 1
-	if q.Transcriber != nil {
+	if transcriptionAvailable {
 		transcribeVideoKind := quoteJobKindSQL(jobkind.TranscribeVideo)
 		kinds = append(kinds, transcribeVideoKind)
 		orderParts = append(orderParts, fmt.Sprintf("WHEN %s THEN %d", transcribeVideoKind, priority))
@@ -1436,4 +1467,29 @@ func (q *Queue) validate() error {
 		return fmt.Errorf("queue data dir is empty")
 	}
 	return nil
+}
+
+// transcriptionReady resolves outside claim transactions: a resolver can read
+// settings through the same single-connection database. Reconcile on transitions
+// and once per minute to cover uploads that commit after a transition.
+func (q *Queue) transcriptionReady(ctx context.Context) (bool, error) {
+	q.transcriptionMu.Lock()
+	defer q.transcriptionMu.Unlock()
+	available, err := transcribe.Available(ctx, q.Transcriber)
+	if err != nil {
+		log.Printf("worker: transcription availability lookup failed: %v", err)
+		available = false
+	}
+	if available && q.ModelID > 0 && (!q.transcriptionAvailable || time.Since(q.transcriptionReconciledAt) >= time.Minute) {
+		// Existing transcripts and jobs (including empty done jobs) are untouched.
+		_, err := q.DB.ExecContext(ctx, `INSERT OR IGNORE INTO index_jobs(kind, video_id, model_id, state)
+SELECT 'transcribe_video', id, ?, 'pending' FROM videos
+WHERE trim(COALESCE(transcript_text, '')) = ''`, q.ModelID)
+		if err != nil {
+			return false, fmt.Errorf("reconcile transcript jobs: %w", err)
+		}
+		q.transcriptionReconciledAt = time.Now()
+	}
+	q.transcriptionAvailable = available
+	return available, nil
 }

@@ -216,3 +216,56 @@ func TestUploadFrameCountFollowsSavedSettingsWithoutRestart(t *testing.T) {
 		t.Fatalf("saved override: %d %v", n, err)
 	}
 }
+
+type selectableHealthTranscriber struct {
+	healthTranscriber
+	available bool
+}
+
+func (s *selectableHealthTranscriber) Available(context.Context) (bool, error) {
+	return s.available, nil
+}
+
+func TestRuntimeTranscriptionCapabilitiesAndRetryFollowSelection(t *testing.T) {
+	for _, local := range []bool{false, true} {
+		t.Run(fmt.Sprint(local), func(t *testing.T) {
+			conn := openDB(t)
+			if err := db.RunMigrations(context.Background(), conn); err != nil {
+				t.Fatal(err)
+			}
+			selected := &selectableHealthTranscriber{}
+			runtime, err := NewRuntime(RuntimeOptions{Data: &DataRuntime{DB: conn}, DataDir: t.TempDir(), ModelID: 1, Embedder: fakeRuntimeEmbedder{}, Index: bruteforce.NewIndex(conn), WorkerEnabled: local, VideoTranscriptsOn: true, Transcriber: selected})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, available := range []bool{false, true, false} {
+				selected.available = available
+				rr := httptest.NewRecorder()
+				runtime.Mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/stats", nil))
+				var got stats.Response
+				if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+					t.Fatal(err)
+				}
+				want := "unknown"
+				if local {
+					want = "unconfigured"
+					if available {
+						want = "configured"
+					}
+				}
+				if got.Capabilities.Transcription != want {
+					t.Fatalf("got %s want %s", got.Capabilities.Transcription, want)
+				}
+				rr = httptest.NewRecorder()
+				runtime.Mux.ServeHTTP(rr, httptest.NewRequest("POST", "/api/jobs/retry-failed?kind=transcribe_video", nil))
+				status := http.StatusOK
+				if local && !available {
+					status = http.StatusConflict
+				}
+				if rr.Code != status {
+					t.Fatalf("retry status %d want %d: %s", rr.Code, status, rr.Body.String())
+				}
+			}
+		})
+	}
+}

@@ -186,6 +186,8 @@ type Service struct {
 	VideoFrameCountForUpload func(context.Context) (int, error)
 	VideoSampler             VideoSampler
 	EnableVideoTranscripts   bool
+	// VideoTranscriptsAvailable adds a live gate to the static enable flag.
+	VideoTranscriptsAvailable func(context.Context) (bool, error)
 	// DeduplicateStrict opts into unattended, lossy dHash matching of incoming
 	// standalone images. It never sweeps existing duplicate groups.
 	DeduplicateStrict bool
@@ -449,6 +451,14 @@ func (s *Service) storeVideo(ctx context.Context, originalName string, tmpDir st
 		return StoreResult{}, fmt.Errorf("%w: video sampling produced no frames", ErrVideoProcessingFailed)
 	}
 
+	enableTranscripts := s.EnableVideoTranscripts
+	if enableTranscripts && s.VideoTranscriptsAvailable != nil {
+		enableTranscripts, err = s.VideoTranscriptsAvailable(ctx)
+		if err != nil {
+			return StoreResult{}, fmt.Errorf("check transcription availability: %w", err)
+		}
+	}
+
 	tx, err := db.BeginTxRecovering(ctx, s.DB, db.DefaultMaxIdleConns)
 	if err != nil {
 		return StoreResult{}, fmt.Errorf("begin video tx: %w", err)
@@ -501,7 +511,7 @@ ON CONFLICT(sha256) DO NOTHING
 			renamedPaths = append(renamedPaths, renamed)
 		}
 	}
-	if s.EnableVideoTranscripts {
+	if enableTranscripts {
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO index_jobs(kind, image_id, video_id, model_id, state)
 VALUES(?, NULL, ?, ?, 'pending')

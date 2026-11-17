@@ -342,6 +342,21 @@
         </article>
       {/if}
 
+      <section aria-labelledby="settings-transcription-title" class="xl:col-span-2 rounded-card border border-line bg-surface shadow-card p-4 sm:p-5 flex flex-col gap-4">
+        <h3 id="settings-transcription-title" class="m-0 text-[12px] font-semibold uppercase tracking-[0.07em] text-muted-2">Video transcription</h3>
+        <div>
+          <label class={labelClass} for="settings-transcription-model">Video transcription model</label>
+          <select id="settings-transcription-model" name="transcription_model" data-settings-transcription-model class={inputClass} bind:value={$settingsDraft.form.transcriptionModel} aria-describedby="settings-transcription-help">
+            <option value="parakeet-onnx">Parakeet ONNX — current startup configuration</option>
+            <option value="whisper-tiny">Whisper Tiny — transcribe.cpp</option>
+            <option value="whisper-small">Whisper Small — transcribe.cpp</option>
+            <option value="parakeet-tdt-0.6b-v3">Parakeet TDT 0.6B v3 — transcribe.cpp</option>
+            <option value="qwen3-asr-0.6b">Qwen3 ASR 0.6B — transcribe.cpp</option>
+          </select>
+          <p id="settings-transcription-help" class="m-0 mt-1.5 text-[12.5px] text-muted-2">For transcribe.cpp models, the selected GGUF files download on the first job. CLI setup is required on the worker before use. Parakeet ONNX uses the worker's startup configuration, including -parakeet-onnxruntime-lib and related flags. Saving changes applies to subsequent transcription jobs; existing transcripts stay unchanged.</p>
+        </div>
+      </section>
+
       <section aria-labelledby="settings-video-title" class="xl:col-span-2 rounded-card border border-line bg-surface shadow-card p-4 sm:p-5 flex flex-col gap-4">
         <h3 id="settings-video-title" class="m-0 text-[12px] font-semibold uppercase tracking-[0.07em] text-muted-2">Video summaries and sampling</h3>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">

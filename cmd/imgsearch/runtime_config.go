@@ -58,6 +58,9 @@ type runtimeConfig struct {
 	LlamaNativePassageInstruction         string
 	LlamaNativePromptFormat               string
 
+	TranscribeCPPCLI        string
+	TranscribeCPPModelDir   string
+	TranscribeCPPBackend    string
 	ParakeetONNXBundleDir   string
 	ParakeetONNXRuntimeLib  string
 	ParakeetONNXCoreML      bool
@@ -88,6 +91,18 @@ func defaultRuntimeConfig(getenv func(string) string) runtimeConfig {
 		parakeetBundleDefault = defaultParakeetOnnxBundleDir
 	}
 
+	cppCLI := strings.TrimSpace(getenv("IMGSEARCH_TRANSCRIBE_CPP_CLI"))
+	if cppCLI == "" {
+		cppCLI = "./deps/transcribe.cpp/build/bin/transcribe-cli"
+	}
+	cppModels := strings.TrimSpace(getenv("IMGSEARCH_TRANSCRIBE_CPP_MODEL_DIR"))
+	if cppModels == "" {
+		cppModels = "./models/transcribe.cpp"
+	}
+	cppBackend := strings.TrimSpace(getenv("IMGSEARCH_TRANSCRIBE_CPP_BACKEND"))
+	if cppBackend == "" {
+		cppBackend = "auto"
+	}
 	return runtimeConfig{
 		DataDir: "./data",
 		Addr:    "127.0.0.1:8080",
@@ -120,6 +135,9 @@ func defaultRuntimeConfig(getenv func(string) string) runtimeConfig {
 		LlamaNativeQueryInstruction:      "Retrieve images or text relevant to the user's query.",
 		LlamaNativePassageInstruction:    "Represent this image or text for retrieval.",
 
+		TranscribeCPPCLI:        cppCLI,
+		TranscribeCPPModelDir:   cppModels,
+		TranscribeCPPBackend:    cppBackend,
 		ParakeetONNXBundleDir:   parakeetBundleDefault,
 		ParakeetONNXRuntimeLib:  strings.TrimSpace(getenv("PARAKEET_ONNXRUNTIME_LIB")),
 		ParakeetONNXCoreML:      getenv("PARAKEET_ONNX_COREML") == "1",
@@ -172,6 +190,9 @@ func registerRuntimeFlags(fs *flag.FlagSet, cfg *runtimeConfig) {
 	fs.StringVar(&cfg.LlamaNativeQueryInstruction, "llama-native-query-instruction", cfg.LlamaNativeQueryInstruction, "instruction used for llama-cpp-native text query embeddings")
 	fs.StringVar(&cfg.LlamaNativePassageInstruction, "llama-native-passage-instruction", cfg.LlamaNativePassageInstruction, "instruction used for llama-cpp-native image/document embeddings")
 	fs.StringVar(&cfg.LlamaNativePromptFormat, "llama-native-prompt-format", cfg.LlamaNativePromptFormat, "embedding prompt format: qwen3vl or wemm (default: inferred from known model paths, otherwise qwen3vl); wemm ignores instructions")
+	fs.StringVar(&cfg.TranscribeCPPCLI, "transcribe-cpp-cli", cfg.TranscribeCPPCLI, "path to the optional transcribe.cpp CLI")
+	fs.StringVar(&cfg.TranscribeCPPModelDir, "transcribe-cpp-model-dir", cfg.TranscribeCPPModelDir, "directory for on-demand transcribe.cpp GGUF model downloads")
+	fs.StringVar(&cfg.TranscribeCPPBackend, "transcribe-cpp-backend", cfg.TranscribeCPPBackend, "transcribe.cpp compute backend: auto, cpu, cpu_accel, metal, vulkan, cuda, rocm")
 	fs.StringVar(&cfg.ParakeetONNXBundleDir, "parakeet-onnx-bundle-dir", cfg.ParakeetONNXBundleDir, "directory containing the Parakeet ONNX bundle for video transcription")
 	fs.StringVar(&cfg.ParakeetONNXRuntimeLib, "parakeet-onnxruntime-lib", cfg.ParakeetONNXRuntimeLib, "path to the ONNX Runtime shared library used for Parakeet video transcription")
 	fs.BoolVar(&cfg.ParakeetONNXCoreML, "parakeet-onnx-coreml", cfg.ParakeetONNXCoreML, "whether to request the CoreML execution provider for Parakeet ONNX video transcription")
@@ -197,6 +218,11 @@ func (cfg *runtimeConfig) Resolve() error {
 	mode, err := resolveRuntimeMode(cfg.ModeFlag)
 	if err != nil {
 		return fmt.Errorf("configure mode: %w", err)
+	}
+	switch cfg.TranscribeCPPBackend {
+	case "auto", "cpu", "cpu_accel", "metal", "vulkan", "cuda", "rocm":
+	default:
+		return fmt.Errorf("invalid transcribe-cpp-backend %q", cfg.TranscribeCPPBackend)
 	}
 	cfg.Mode = mode
 	cfg.ResolvedAPIKey, cfg.UsingDefaultAPIKey = resolveAPIKey(cfg.APIKey)

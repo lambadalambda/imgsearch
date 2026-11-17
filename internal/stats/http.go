@@ -12,9 +12,10 @@ import (
 )
 
 type Handler struct {
-	DB           *sql.DB
-	ModelID      int64
-	Capabilities Capabilities
+	DB                  *sql.DB
+	ModelID             int64
+	Capabilities        Capabilities
+	CurrentCapabilities func(context.Context) Capabilities
 }
 
 // Capabilities describe this runtime configuration, not worker liveness.
@@ -316,6 +317,9 @@ func NewHandler(h *Handler) http.Handler {
 
 		if h.Capabilities.Worker != "" {
 			resp.Capabilities = h.Capabilities
+		}
+		if h.CurrentCapabilities != nil {
+			resp.Capabilities = h.CurrentCapabilities(r.Context())
 		}
 		httputil.WriteJSON(w, http.StatusOK, resp)
 	})

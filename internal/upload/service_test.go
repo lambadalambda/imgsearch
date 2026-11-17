@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 
@@ -611,5 +612,46 @@ func TestVideoSamplingSettingErrorDoesNotStoreVideo(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatal("stored video after settings error")
+	}
+}
+
+func TestUploadTranscriptionUsesLiveGateBeforeTransaction(t *testing.T) {
+	svc, conn := setupService(t)
+	conn.SetMaxOpenConns(1)
+	svc.VideoSampler = &fakeVideoSampler{durationMS: 1000, width: 640, height: 480, frames: 1}
+	svc.EnableVideoTranscripts = true
+	available := false
+	calls := 0
+	svc.VideoTranscriptsAvailable = func(ctx context.Context) (bool, error) {
+		calls++
+		var n int
+		err := conn.QueryRowContext(ctx, "SELECT 1").Scan(&n)
+		return available, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for i := 0; i < 3; i++ {
+		available = i > 0
+		if i == 2 {
+			svc.EnableVideoTranscripts = false
+		}
+		out, err := svc.Store(ctx, "clip.mp4", bytes.NewReader(append(mp4Bytes(), byte(i))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := conn.QueryRow("SELECT count(*) FROM index_jobs WHERE video_id=? AND kind='transcribe_video'", out.VideoID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		if i == 1 {
+			want = 1
+		}
+		if n != want {
+			t.Fatalf("upload %d: got %d jobs want %d", i, n, want)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("disabled flag did not bypass callback: %d calls", calls)
 	}
 }

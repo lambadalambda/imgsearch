@@ -42,8 +42,12 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
     const variant = page.locator("[data-settings-native-variant]");
     const videoMode = page.locator("#settings-video-mode");
     const frameCount = page.locator("#settings-video-frame-count");
+    const transcription = page.getByLabel("Video transcription model", { exact: true });
     await frameCount.waitFor({ timeout: 5000 });
     assert.equal(await frameCount.inputValue(), "5");
+    assert.equal(await transcription.inputValue(), "parakeet-onnx");
+    assert.equal(await transcription.locator("option").count(), 5);
+    assert.match(await page.locator("#settings-transcription-help").innerText(), /CLI setup/i);
     assert.equal(await videoMode.isDisabled(), true, "native retains the frame-description path");
     assert.match(await page.locator("#settings-video-help").innerText(), /timestamp/i);
     assert.match(await page.locator("#settings-frame-count-help").innerText(), /new uploads/i);
@@ -67,6 +71,7 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
     });
     assert.equal(await warningArmed(), false, "clean baseline has no reload warning");
     await variant.selectOption("26b");
+    await transcription.selectOption("whisper-small");
     for (const destination of ["library", "collections"]) {
       await navigate(destination);
       await page.locator("[data-settings-pane]").waitFor({ state: "detached" });
@@ -74,6 +79,7 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
       await page.goBack();
       await variant.waitFor();
       assert.equal(await variant.inputValue(), "26b", `${destination}/back retains draft`);
+      assert.equal(await transcription.inputValue(), "whisper-small", "transcription draft survives navigation");
       assert.match(await page.locator("[data-settings-dirty]").innerText(), /Unsaved changes/);
     }
     await navigate("feed");
@@ -83,6 +89,7 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
     assert.equal(await variant.inputValue(), "26b", "Feed round-trip retains draft");
     await discard.click();
     assert.equal(await variant.inputValue(), "e4b");
+    assert.equal(await transcription.inputValue(), "parakeet-onnx", "discard resets transcription model");
     assert.equal(await warningArmed(), false, "discard removes reload warning");
 
     await page.locator('[data-settings-backend="openai"]').check();
@@ -92,6 +99,7 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
     await page.locator("[data-settings-timeout]").fill("240");
     await page.locator("[data-settings-concurrency]").fill("4");
     await videoMode.selectOption("direct_frames");
+    await transcription.selectOption("qwen3-asr-0.6b");
     await frameCount.fill("10");
     await page.locator("#settings-output-image").fill("2048");
     await page.locator("#settings-video-title").scrollIntoViewIfNeeded();
@@ -121,6 +129,7 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
       ["[data-settings-concurrency]", "4"],
       ["#settings-output-image", "2048"],
       ["#settings-video-mode", "direct_frames"],
+      ["#settings-transcription-model", "qwen3-asr-0.6b"],
       ["#settings-video-frame-count", "10"],
     ]) assert.equal(await page.locator(selector).inputValue(), value, `${selector} survives navigation`);
 
@@ -146,6 +155,7 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
     assert.equal(await page.locator("[data-settings-api-key]").inputValue(), "");
     assert.equal(await warningArmed(), false, "successful save clears dirty guard");
     assert.equal(baseline.annotation.video_mode, "direct_frames");
+    assert.equal(baseline.annotation.transcription_model, "qwen3-asr-0.6b");
     assert.equal(baseline.annotation.video_frame_count, 10);
     await page.locator('[data-settings-backend="native"]').check();
     assert.equal(await videoMode.isDisabled(), true);
@@ -155,6 +165,7 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
     await page.reload({ waitUntil: "networkidle" });
     assert.equal(await videoMode.isDisabled(), true);
     assert.equal(await videoMode.inputValue(), "direct_frames", "native save retains remote preference");
+    assert.equal(await transcription.inputValue(), "qwen3-asr-0.6b", "saved transcription survives reload");
     await page.locator('[data-settings-backend="openai"]').check();
     await save.click();
     await page.locator("[data-settings-save-notice]").waitFor();

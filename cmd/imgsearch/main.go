@@ -21,8 +21,6 @@ import (
 	"imgsearch/internal/embedder/openaicompat"
 	"imgsearch/internal/httputil"
 	"imgsearch/internal/settings"
-	"imgsearch/internal/transcribe"
-	"imgsearch/internal/transcribe/parakeetonnx"
 	"imgsearch/internal/vectorindex/sqlitevector"
 	"imgsearch/internal/worker"
 )
@@ -259,30 +257,20 @@ func main() {
 		log.Fatalf("configure embedder: %v", err)
 	}
 
-	var videoTranscriber transcribe.VideoTranscriber
-	resolvedParakeetBundleDir := strings.TrimSpace(cfg.ParakeetONNXBundleDir)
-	if strings.TrimSpace(cfg.ParakeetONNXRuntimeLib) != "" {
-		resolvedParakeetBundleDir, err = ensureDefaultParakeetOnnxAssets(rootCtx, resolvedParakeetBundleDir)
-		if err != nil {
-			log.Fatalf("ensure Parakeet ONNX assets: %v", err)
-		}
+	videoTranscriber := newTranscriptionResolver(sqlDB, annotationDefaults, cfg)
+	available, err := videoTranscriber.Available(rootCtx)
+	if err != nil {
+		log.Fatalf("configure video transcription: %v", err)
 	}
-	if resolvedParakeetBundleDir != "" && strings.TrimSpace(cfg.ParakeetONNXRuntimeLib) != "" {
-		videoTranscriber = &parakeetonnx.Recognizer{Config: parakeetonnx.RecognizerConfig{
-			ONNXRuntimeLib: strings.TrimSpace(cfg.ParakeetONNXRuntimeLib),
-			BundleDir:      resolvedParakeetBundleDir,
-			UseCoreML:      cfg.ParakeetONNXCoreML,
-		}}
-		enqueuedTranscriptJobs, err := db.EnsureVideoTranscriptJobsForModel(rootCtx, sqlDB, modelID)
-		if err != nil {
+	if available {
+		// Preserve startup recovery for the active embedding model, including
+		// transcripts whose search embeddings were removed by a model change.
+		if _, err := db.EnsureVideoTranscriptJobsForModel(rootCtx, sqlDB, modelID); err != nil {
 			log.Fatalf("ensure video transcript jobs: %v", err)
 		}
-		if enqueuedTranscriptJobs > 0 {
-			log.Printf("enqueued %d video transcript jobs for model_id=%d", enqueuedTranscriptJobs, modelID)
-		}
-		log.Printf("video transcription enabled via Parakeet ONNX bundle %s", resolvedParakeetBundleDir)
+		log.Printf("video transcription configured; selected model is resolved for each job")
 	} else {
-		log.Printf("video transcription disabled: pass -parakeet-onnxruntime-lib <path to the ONNX Runtime shared library> to enable it (release archives bundle it under lib/ and run.sh passes it; source builds: scripts/resolve_onnxruntime_lib.sh)")
+		log.Printf("video transcription unavailable for selected model: configure Parakeet ONNX or build transcribe.cpp and select a GGUF model in Settings")
 	}
 
 	var imageAnnotator embedder.ImageAnnotator
@@ -343,9 +331,7 @@ func main() {
 	}
 
 	var closers []app.Closer
-	if closer, ok := videoTranscriber.(app.Closer); ok {
-		closers = append(closers, closer)
-	}
+	closers = append(closers, videoTranscriber)
 	if modelSwitchboard != nil {
 		closers = append(closers, modelSwitchboard)
 	} else if closer, ok := activeEmbedder.(app.Closer); ok {
@@ -378,7 +364,7 @@ func main() {
 		UploadMaxImageBytes:        int64(cfg.MaxImageUploadMB) << 20,
 		UploadMaxVideoBytes:        int64(cfg.MaxVideoUploadMB) << 20,
 		UploadTimeout:              cfg.UploadTimeout,
-		VideoTranscriptsOn:         videoTranscriber != nil,
+		VideoTranscriptsOn:         true,
 		WorkerEnabled:              mode.startsWorker(),
 		AnnotationDefaults:         annotationDefaults,
 		AnnotationConnectionTester: testAnnotationConnection(cfg.AnnotatorImageMaxSide),

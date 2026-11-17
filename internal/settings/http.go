@@ -241,6 +241,7 @@ func decodeUpdate(w http.ResponseWriter, r *http.Request, current AnnotationSett
 	// output_tokens object) retain saved values. Explicit zero must not default.
 	current = current.Normalized()
 	req.Annotation.OutputTokens = current.OutputTokens
+	req.Annotation.TranscriptionModel = current.TranscriptionModel
 	req.Annotation.VideoMode = current.VideoMode
 	req.Annotation.VideoFrameCount = current.VideoFrameCount
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSettingsBodyBytes))

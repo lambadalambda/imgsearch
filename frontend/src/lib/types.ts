@@ -221,6 +221,7 @@ export interface Pin {
 /** Shapes for /api/settings. */
 export type AnnotationBackend = "native" | "openai";
 export type NativeVariant = "e4b" | "26b";
+export type TranscriptionModel = "parakeet-onnx" | "whisper-tiny" | "whisper-small" | "parakeet-tdt-0.6b-v3" | "qwen3-asr-0.6b";
 export type VideoAnnotationMode = "frame_descriptions" | "direct_frames";
 
 export interface OpenAISettingsView {
@@ -241,6 +242,7 @@ export interface AnnotationOutputTokens {
 }
 
 export interface AnnotationSettingsView {
+  transcription_model?: TranscriptionModel;
   video_mode?: VideoAnnotationMode;
   video_frame_count?: number;
   backend: AnnotationBackend;
@@ -269,6 +271,7 @@ export interface SettingsResponse {
 /** Request body for PUT /api/settings and the remote probe endpoints. A
  *  blank api_key keeps the stored key. */
 export interface AnnotationSettingsInput {
+  transcription_model?: TranscriptionModel;
   video_mode?: VideoAnnotationMode;
   video_frame_count?: number;
   /** Omitted limits preserve stored values for older clients. */

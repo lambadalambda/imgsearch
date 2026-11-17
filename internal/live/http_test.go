@@ -279,3 +279,22 @@ func TestLiveSnapshotsPreserveRuntimeCapabilities(t *testing.T) {
 		server.Close()
 	}
 }
+
+func TestLiveCapabilityChangeInvalidatesIdleSnapshot(t *testing.T) {
+	conn := setupLiveDB(t)
+	h := newHub(conn, 1, time.Second, 10, 0)
+	caps := stats.Capabilities{Worker: "local", Annotations: "disabled", Transcription: "unconfigured"}
+	h.currentCapabilities = func(context.Context) stats.Capabilities { return caps }
+	first, fresh, err := h.snapshot(context.Background(), false)
+	if err != nil || !fresh || first.Stats.Capabilities != caps {
+		t.Fatalf("first: %+v %v %v", first, fresh, err)
+	}
+	caps.Transcription = "configured"
+	second, fresh, err := h.snapshot(context.Background(), false)
+	if err != nil || !fresh || second.Stats.Capabilities != caps {
+		t.Fatalf("changed: %+v %v %v", second, fresh, err)
+	}
+	if _, fresh, err := h.snapshot(context.Background(), false); err != nil || fresh {
+		t.Fatalf("idle: %v %v", fresh, err)
+	}
+}

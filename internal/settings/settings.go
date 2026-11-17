@@ -17,6 +17,8 @@ const (
 	NativeVariantE4B = "e4b"
 	NativeVariant26B = "26b"
 
+	DefaultTranscriptionModel = "parakeet-onnx"
+
 	DefaultVideoFrameCount     = 5
 	MaxVideoFrameCount         = 32
 	VideoModeFrameDescriptions = "frame_descriptions"
@@ -40,12 +42,13 @@ type OpenAISettings struct {
 
 // AnnotationSettings selects where descriptions, titles, and tags are produced.
 type AnnotationSettings struct {
-	VideoMode       string                  `json:"video_mode"`
-	VideoFrameCount int                     `json:"video_frame_count"`
-	OutputTokens    annotation.OutputTokens `json:"output_tokens"`
-	Backend         string                  `json:"backend"`
-	NativeVariant   string                  `json:"native_variant"`
-	OpenAI          OpenAISettings          `json:"openai"`
+	TranscriptionModel string                  `json:"transcription_model"`
+	VideoMode          string                  `json:"video_mode"`
+	VideoFrameCount    int                     `json:"video_frame_count"`
+	OutputTokens       annotation.OutputTokens `json:"output_tokens"`
+	Backend            string                  `json:"backend"`
+	NativeVariant      string                  `json:"native_variant"`
+	OpenAI             OpenAISettings          `json:"openai"`
 }
 
 // OpenAIView is OpenAISettings with the key replaced by a presence flag.
@@ -59,22 +62,24 @@ type OpenAIView struct {
 
 // AnnotationView is the API-safe shape of AnnotationSettings.
 type AnnotationView struct {
-	VideoMode       string                  `json:"video_mode"`
-	VideoFrameCount int                     `json:"video_frame_count"`
-	OutputTokens    annotation.OutputTokens `json:"output_tokens"`
-	Backend         string                  `json:"backend"`
-	NativeVariant   string                  `json:"native_variant"`
-	OpenAI          OpenAIView              `json:"openai"`
+	TranscriptionModel string                  `json:"transcription_model"`
+	VideoMode          string                  `json:"video_mode"`
+	VideoFrameCount    int                     `json:"video_frame_count"`
+	OutputTokens       annotation.OutputTokens `json:"output_tokens"`
+	Backend            string                  `json:"backend"`
+	NativeVariant      string                  `json:"native_variant"`
+	OpenAI             OpenAIView              `json:"openai"`
 }
 
 // DefaultAnnotation is the built-in native e4b configuration.
 func DefaultAnnotation() AnnotationSettings {
 	return AnnotationSettings{
-		OutputTokens:    annotation.DefaultOutputTokens(),
-		VideoMode:       VideoModeFrameDescriptions,
-		VideoFrameCount: DefaultVideoFrameCount,
-		Backend:         BackendNative,
-		NativeVariant:   NativeVariantE4B,
+		TranscriptionModel: DefaultTranscriptionModel,
+		OutputTokens:       annotation.DefaultOutputTokens(),
+		VideoMode:          VideoModeFrameDescriptions,
+		VideoFrameCount:    DefaultVideoFrameCount,
+		Backend:            BackendNative,
+		NativeVariant:      NativeVariantE4B,
 		OpenAI: OpenAISettings{
 			TimeoutSeconds: DefaultOpenAITimeoutSeconds,
 			Concurrency:    DefaultOpenAIConcurrency,
@@ -85,6 +90,10 @@ func DefaultAnnotation() AnnotationSettings {
 // Normalized trims and lowercases enum fields, strips a trailing slash from
 // the base URL, and fills zero-valued numeric fields with defaults.
 func (s AnnotationSettings) Normalized() AnnotationSettings {
+	s.TranscriptionModel = strings.ToLower(strings.TrimSpace(s.TranscriptionModel))
+	if s.TranscriptionModel == "" {
+		s.TranscriptionModel = DefaultTranscriptionModel
+	}
 	s.OutputTokens = s.OutputTokens.Normalized()
 	s.VideoMode = strings.ToLower(strings.TrimSpace(s.VideoMode))
 	if s.VideoMode == "" {
@@ -119,6 +128,11 @@ func (s AnnotationSettings) Validate() error {
 	}
 	if err := s.Normalized().validateVideo(); err != nil {
 		return err
+	}
+	switch s.Normalized().TranscriptionModel {
+	case DefaultTranscriptionModel, "whisper-tiny", "whisper-small", "parakeet-tdt-0.6b-v3", "qwen3-asr-0.6b":
+	default:
+		return fmt.Errorf("transcription_model must be one of parakeet-onnx, whisper-tiny, whisper-small, parakeet-tdt-0.6b-v3, qwen3-asr-0.6b")
 	}
 	switch s.Backend {
 	case BackendNative:
@@ -170,11 +184,12 @@ func (o OpenAISettings) validate() error {
 // View masks the API key for responses.
 func (s AnnotationSettings) View() AnnotationView {
 	return AnnotationView{
-		OutputTokens:    s.OutputTokens.Normalized(),
-		VideoMode:       s.Normalized().VideoMode,
-		VideoFrameCount: s.Normalized().VideoFrameCount,
-		Backend:         s.Backend,
-		NativeVariant:   s.NativeVariant,
+		TranscriptionModel: s.Normalized().TranscriptionModel,
+		OutputTokens:       s.OutputTokens.Normalized(),
+		VideoMode:          s.Normalized().VideoMode,
+		VideoFrameCount:    s.Normalized().VideoFrameCount,
+		Backend:            s.Backend,
+		NativeVariant:      s.NativeVariant,
 		OpenAI: OpenAIView{
 			BaseURL:        s.OpenAI.BaseURL,
 			APIKeySet:      s.OpenAI.APIKey != "",

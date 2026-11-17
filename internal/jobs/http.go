@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"net/url"
@@ -13,8 +14,10 @@ import (
 type RetryFailedHandler struct {
 	DB      *sql.DB
 	ModelID int64
-	// BlockedKinds applies only to the bounded, kind-filtered recovery contract.
+	// BlockedKinds gates bounded recovery; transcription also gates legacy retry.
 	BlockedKinds map[string]bool
+	// KindBlocked overrides BlockedKinds when supplied.
+	KindBlocked func(context.Context, string) bool
 }
 
 type RetryFailedResponse struct {
@@ -48,7 +51,7 @@ func NewRetryFailedHandler(h *RetryFailedHandler) http.Handler {
 				httputil.WriteJSONError(w, http.StatusBadRequest, "unknown job kind")
 				return
 			}
-			if h.BlockedKinds[kind] {
+			if h.kindBlocked(r.Context(), kind) {
 				httputil.WriteJSONError(w, http.StatusConflict, "processing capability is disabled or not configured")
 				return
 			}
@@ -66,6 +69,7 @@ func NewRetryFailedHandler(h *RetryFailedHandler) http.Handler {
 			return
 		}
 
+		transcriptionBlocked := h.kindBlocked(r.Context(), jobkind.TranscribeVideo)
 		res, err := h.DB.ExecContext(r.Context(), `
 UPDATE index_jobs
 SET state = 'pending',
@@ -77,7 +81,8 @@ SET state = 'pending',
     updated_at = datetime('now')
 WHERE model_id = ?
   AND state = 'failed'
-		`, h.ModelID)
+  AND (NOT ? OR kind <> ?)
+		`, h.ModelID, transcriptionBlocked, jobkind.TranscribeVideo)
 		if err != nil {
 			httputil.WriteJSONError(w, http.StatusInternalServerError, "retry failed")
 			return
@@ -110,12 +115,22 @@ WHERE model_id = ?
 			httputil.WriteJSONError(w, http.StatusInternalServerError, "retry failed")
 			return
 		}
-		videoTranscriptJobs, err := db.EnsureVideoTranscriptJobsForModel(r.Context(), h.DB, h.ModelID)
-		if err != nil {
-			httputil.WriteJSONError(w, http.StatusInternalServerError, "retry failed")
-			return
+		var videoTranscriptJobs int64
+		if !transcriptionBlocked {
+			videoTranscriptJobs, err = db.EnsureVideoTranscriptJobsForModel(r.Context(), h.DB, h.ModelID)
+			if err != nil {
+				httputil.WriteJSONError(w, http.StatusInternalServerError, "retry failed")
+				return
+			}
 		}
 
 		httputil.WriteJSON(w, http.StatusOK, RetryFailedResponse{Retried: rows, Enqueued: requeuedAnnotations + enqueued + annotationJobs + videoAnnotationJobs + videoTranscriptJobs})
 	})
+}
+
+func (h *RetryFailedHandler) kindBlocked(ctx context.Context, kind string) bool {
+	if h.KindBlocked != nil {
+		return h.KindBlocked(ctx, kind)
+	}
+	return h.BlockedKinds[kind]
 }

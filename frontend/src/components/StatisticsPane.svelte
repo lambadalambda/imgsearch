@@ -107,7 +107,8 @@
           {#if card.kind === "annotate_image" || card.kind === "annotate_video"}
             <a href="/?view=settings" class="inline-flex min-h-11 items-center text-sm text-accent-strong underline">Open annotation settings</a>
           {:else if card.kind === "transcribe_video"}
-            <p class="mt-3 text-sm text-muted-2">For transcription, ask the server operator to check the worker’s Parakeet model and ONNX runtime configuration, then restart the worker. There is no transcription switch in Settings.</p>
+            <p class="mt-3 text-sm text-muted-2">Select a transcription model in Settings. If its runtime is unavailable, ask the server operator to configure transcribe.cpp or Parakeet ONNX.</p>
+            <a href="/?view=settings" class="inline-flex min-h-11 items-center text-sm text-accent-strong underline">Open transcription settings</a>
           {:else}
             <p class="mt-3 text-sm text-muted-2">For embedding failures, check the worker’s model configuration and logs before retrying.</p>
           {/if}

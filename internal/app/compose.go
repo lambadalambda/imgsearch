@@ -127,12 +127,13 @@ func NewRuntime(opts RuntimeOptions) (*Runtime, error) {
 			}
 			return current.VideoFrameCount, nil
 		},
-		VideoSampler:           opts.VideoSampler,
-		DeduplicateStrict:      opts.DeduplicateStrict,
-		EnableVideoTranscripts: opts.VideoTranscriptsOn,
-		MaxImageBytes:          opts.UploadMaxImageBytes,
-		MaxVideoBytes:          opts.UploadMaxVideoBytes,
-		RequestTimeout:         opts.UploadTimeout,
+		VideoSampler:              opts.VideoSampler,
+		DeduplicateStrict:         opts.DeduplicateStrict,
+		EnableVideoTranscripts:    opts.VideoTranscriptsOn,
+		VideoTranscriptsAvailable: func(ctx context.Context) (bool, error) { return transcribe.Available(ctx, opts.Transcriber) },
+		MaxImageBytes:             opts.UploadMaxImageBytes,
+		MaxVideoBytes:             opts.UploadMaxVideoBytes,
+		RequestTimeout:            opts.UploadTimeout,
 	}
 
 	queue := &worker.Queue{
@@ -144,6 +145,7 @@ func NewRuntime(opts RuntimeOptions) (*Runtime, error) {
 		TextEmbedder:   opts.Embedder,
 		Annotator:      opts.Annotator,
 		Transcriber:    opts.Transcriber,
+		ModelID:        opts.ModelID,
 		Index:          opts.Index,
 	}
 
@@ -162,6 +164,18 @@ func NewRuntime(opts RuntimeOptions) (*Runtime, error) {
 		capabilities.Annotations = capability(!opts.AnnotationsDisabled, opts.Annotator != nil)
 		capabilities.Transcription = capability(opts.VideoTranscriptsOn, opts.Transcriber != nil)
 	}
+	currentCapabilities := func(ctx context.Context) stats.Capabilities {
+		current := capabilities
+		if opts.WorkerEnabled && opts.VideoTranscriptsOn {
+			available, err := transcribe.Available(ctx, opts.Transcriber)
+			current.Transcription = "unconfigured"
+			if err == nil && available {
+				current.Transcription = "configured"
+			}
+		}
+		return current
+	}
+
 	blocked := func(state string) bool { return state == "disabled" || state == "unconfigured" }
 	mux := http.NewServeMux()
 	mux.Handle(thumbnails.URLPrefix, thumbnails.NewHandler(opts.Data.DB, opts.DataDir))
@@ -176,11 +190,20 @@ func NewRuntime(opts RuntimeOptions) (*Runtime, error) {
 	collectionHandler := collections.NewHandler(&collections.Handler{DB: opts.Data.DB, ModelID: opts.ModelID})
 	mux.Handle("/api/collections", collectionHandler)
 	mux.Handle("/api/collections/", collectionHandler)
-	mux.Handle("/api/stats", stats.NewHandler(&stats.Handler{DB: opts.Data.DB, ModelID: opts.ModelID, Capabilities: capabilities}))
+	mux.Handle("/api/stats", stats.NewHandler(&stats.Handler{DB: opts.Data.DB, ModelID: opts.ModelID, Capabilities: capabilities, CurrentCapabilities: currentCapabilities}))
 	mux.Handle("/api/media/status", mediastatus.NewHandler(&mediastatus.Handler{DB: opts.Data.DB, ModelID: opts.ModelID}))
 	mux.Handle("/api/duplicates", images.NewDuplicatesHandler(&images.Handler{DB: opts.Data.DB, ModelID: opts.ModelID, DataDir: opts.DataDir}))
-	mux.Handle("/api/live", live.NewHandler(&live.Handler{DB: opts.Data.DB, ModelID: opts.ModelID, Capabilities: capabilities, Interval: opts.LiveInterval, ImagesLimit: opts.LiveImagesLimit, ImagesOffset: opts.LiveImagesOffset}))
-	mux.Handle("/api/jobs/retry-failed", jobs.NewRetryFailedHandler(&jobs.RetryFailedHandler{DB: opts.Data.DB, ModelID: opts.ModelID, BlockedKinds: map[string]bool{"annotate_image": blocked(capabilities.Annotations), "annotate_video": blocked(capabilities.Annotations), "transcribe_video": blocked(capabilities.Transcription)}}))
+	mux.Handle("/api/live", live.NewHandler(&live.Handler{DB: opts.Data.DB, ModelID: opts.ModelID, Capabilities: capabilities, CurrentCapabilities: currentCapabilities, Interval: opts.LiveInterval, ImagesLimit: opts.LiveImagesLimit, ImagesOffset: opts.LiveImagesOffset}))
+	mux.Handle("/api/jobs/retry-failed", jobs.NewRetryFailedHandler(&jobs.RetryFailedHandler{DB: opts.Data.DB, ModelID: opts.ModelID, KindBlocked: func(ctx context.Context, kind string) bool {
+		current := currentCapabilities(ctx)
+		switch kind {
+		case "transcribe_video":
+			return blocked(current.Transcription)
+		case "annotate_image", "annotate_video":
+			return blocked(current.Annotations)
+		}
+		return false
+	}}))
 	mux.Handle("/api/jobs/reannotate-all", jobs.NewReannotateAllHandler(&jobs.ReannotateAllHandler{DB: opts.Data.DB, ModelID: opts.ModelID}))
 	settingsHandler := settings.NewHandler(&settings.Handler{
 		DB:                  opts.Data.DB,

@@ -241,3 +241,44 @@ func TestFilteredRetryOnlyExistingFailedKind(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyRetryHonorsTranscriptionGate(t *testing.T) {
+	conn := setupJobsDB(t)
+	if _, err := conn.Exec(`INSERT INTO videos(id,sha256,original_name,storage_path,mime_type,duration_ms,width,height,frame_count)
+ VALUES(1,'failed','failed.mp4','videos/failed','video/mp4',1000,640,480,0),
+ (2,'missing','missing.mp4','videos/missing','video/mp4',1000,640,480,0);
+ INSERT INTO index_jobs(kind,video_id,model_id,state,attempts,last_error)
+ VALUES('transcribe_video',1,1,'failed',3,'backend failed')`); err != nil {
+		t.Fatal(err)
+	}
+	blocked := true
+	h := NewRetryFailedHandler(&RetryFailedHandler{DB: conn, ModelID: 1, KindBlocked: func(_ context.Context, kind string) bool { return kind == "transcribe_video" && blocked }})
+	for _, gate := range []bool{true, false} {
+		blocked = gate
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/jobs/retry-failed", nil))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rr.Code, rr.Body.String())
+		}
+		var state string
+		var attempts, n int
+		if err := conn.QueryRow("SELECT state,attempts FROM index_jobs WHERE kind='transcribe_video' AND video_id=1").Scan(&state, &attempts); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.QueryRow("SELECT count(*) FROM index_jobs WHERE kind='transcribe_video' AND video_id=2").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if gate && (state != "failed" || attempts != 3 || n != 0) {
+			t.Fatalf("blocked transcription changed: %s %d missing=%d", state, attempts, n)
+		}
+		if !gate && (state != "pending" || attempts != 0 || n != 1) {
+			t.Fatalf("available transcription not recovered: %s %d missing=%d", state, attempts, n)
+		}
+		if err := conn.QueryRow("SELECT state FROM index_jobs WHERE id=11").Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		if state != "pending" {
+			t.Fatalf("other kind not retried: %s", state)
+		}
+	}
+}

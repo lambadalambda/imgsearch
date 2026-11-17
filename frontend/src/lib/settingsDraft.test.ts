@@ -25,6 +25,21 @@ async function setup() {
 }
 
 describe("settings draft", () => {
+  it("defaults, retains, saves and discards the transcription model", async () => {
+    const store = await setup();
+    expect(get(store).form.transcriptionModel).toBe("parakeet-onnx");
+    store.update(s => ({ ...s, form: { ...s.form, transcriptionModel: "whisper-small" } }));
+    expect(isSettingsDirty(get(store))).toBe(true);
+    expect(settingsRequest(get(store)).annotation.transcription_model).toBe("whisper-small");
+    await store.load(async () => baseline());
+    expect(get(store).form.transcriptionModel).toBe("whisper-small");
+    store.discard();
+    expect(get(store).form.transcriptionModel).toBe("parakeet-onnx");
+    store.update(s => ({ ...s, form: { ...s.form, transcriptionModel: "qwen3-asr-0.6b" } }));
+    await store.save(async request => ({ ...baseline(), annotation: { ...baseline().annotation, transcription_model: request.annotation.transcription_model } }));
+    expect(get(store).form.transcriptionModel).toBe("qwen3-asr-0.6b");
+    expect(isSettingsDirty(get(store))).toBe(false);
+  });
   it("defaults, retains and serializes video mode and sampling count", async () => {
     const store = await setup();
     expect(get(store).form.videoMode).toBe("frame_descriptions");

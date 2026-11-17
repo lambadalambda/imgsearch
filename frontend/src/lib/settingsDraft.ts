@@ -1,7 +1,8 @@
 import { get, writable } from "svelte/store";
-import type { AnnotationBackend, AnnotationOutputTokens, VideoAnnotationMode, NativeVariant, SettingsResponse, SettingsUpdateRequest } from "./types";
+import type { AnnotationBackend, AnnotationOutputTokens, TranscriptionModel, VideoAnnotationMode, NativeVariant, SettingsResponse, SettingsUpdateRequest } from "./types";
 
 export interface SettingsForm {
+  transcriptionModel: TranscriptionModel;
   videoMode: VideoAnnotationMode;
   videoFrameCount: number | undefined;
   backend: AnnotationBackend;
@@ -28,6 +29,7 @@ export function formFromResponse(response: SettingsResponse): SettingsForm {
   const a = response.annotation;
   return {
     backend: a.backend, nativeVariant: a.native_variant,
+    transcriptionModel: a.transcription_model || "parakeet-onnx",
     videoMode: a.video_mode ?? "frame_descriptions", videoFrameCount: a.video_frame_count ?? 5,
     baseUrl: a.openai.base_url, apiKey: "", model: a.openai.model,
     timeoutSeconds: a.openai.timeout_seconds, concurrency: a.openai.concurrency,
@@ -40,6 +42,7 @@ export function settingsRequest({ form, clearApiKey }: Pick<SettingsDraft, "form
     clear_api_key: clearApiKey || undefined,
     annotation: {
       backend: form.backend, native_variant: form.nativeVariant,
+      transcription_model: form.transcriptionModel,
       video_mode: form.videoMode, video_frame_count: form.videoFrameCount,
       output_tokens: { ...form.outputTokens },
       openai: {
@@ -71,6 +74,7 @@ export function createSettingsDraft() {
   const store = writable<SettingsDraft>({
     loaded: null,
     form: {
+      transcriptionModel: "parakeet-onnx",
       backend: "native", nativeVariant: "e4b", baseUrl: "", apiKey: "", model: "",
       timeoutSeconds: 120, concurrency: 2, videoMode: "frame_descriptions", videoFrameCount: 5,
       outputTokens: { image: 1024, image_retry: 512, video_frame: 320, video_frame_retry: 256, video: 1200, video_retry: 640 },
@@ -112,7 +116,7 @@ export function createSettingsDraft() {
         const response = await put(request);
         store.update(s => ({
           ...reset(s, response), loadError: "",
-          saveNotice: "Saved. Changes apply to subsequent annotation requests after the worker refreshes its settings.",
+          saveNotice: "Saved. Changes apply to subsequent annotation and transcription jobs after the worker refreshes its settings.",
         }));
       } catch (error) {
         store.update(s => ({ ...s, saveError: message(error) }));

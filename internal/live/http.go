@@ -29,12 +29,13 @@ const (
 )
 
 type Handler struct {
-	Capabilities stats.Capabilities
-	DB           *sql.DB
-	ModelID      int64
-	Interval     time.Duration
-	ImagesLimit  int
-	ImagesOffset int
+	Capabilities        stats.Capabilities
+	CurrentCapabilities func(context.Context) stats.Capabilities
+	DB                  *sql.DB
+	ModelID             int64
+	Interval            time.Duration
+	ImagesLimit         int
+	ImagesOffset        int
 
 	hubOnce sync.Once
 	hub     *hub
@@ -113,6 +114,7 @@ func NewHandler(h *Handler) http.Handler {
 		h.hubOnce.Do(func() {
 			h.hub = newHub(h.DB, h.ModelID, pushInterval, imagesLimit, imagesOffset)
 			h.hub.capabilities = h.Capabilities
+			h.hub.currentCapabilities = h.CurrentCapabilities
 		})
 
 		closed := make(chan struct{})
@@ -173,12 +175,13 @@ func NewHandler(h *Handler) http.Handler {
 // while the database fingerprint has not moved. Without it, N open tabs cost
 // N full recomputations every interval on the single SQLite connection.
 type hub struct {
-	capabilities stats.Capabilities
-	db           *sql.DB
-	modelID      int64
-	interval     time.Duration
-	limit        int
-	offset       int
+	capabilities        stats.Capabilities
+	currentCapabilities func(context.Context) stats.Capabilities
+	db                  *sql.DB
+	modelID             int64
+	interval            time.Duration
+	limit               int
+	offset              int
 
 	mu          sync.Mutex
 	subs        map[*subscriber]struct{}
@@ -202,6 +205,7 @@ type changeFingerprint struct {
 	known        bool
 	totalChanges int64
 	dataVersion  int64
+	capabilities stats.Capabilities
 }
 
 func newHub(db *sql.DB, modelID int64, interval time.Duration, limit int, offset int) *hub {
@@ -295,7 +299,7 @@ func (h *hub) snapshot(ctx context.Context, includeNSFW bool) (*Snapshot, bool, 
 	}
 	h.mu.Unlock()
 
-	built, err := h.build(ctx, includeNSFW)
+	built, err := h.build(ctx, includeNSFW, fp.capabilities)
 	if err != nil {
 		return nil, false, err
 	}
@@ -307,14 +311,17 @@ func (h *hub) snapshot(ctx context.Context, includeNSFW bool) (*Snapshot, bool, 
 }
 
 func (h *hub) readFingerprint(ctx context.Context) (changeFingerprint, error) {
-	fp := changeFingerprint{known: true}
+	fp := changeFingerprint{known: true, capabilities: h.capabilities}
+	if h.currentCapabilities != nil {
+		fp.capabilities = h.currentCapabilities(ctx)
+	}
 	if err := h.db.QueryRowContext(ctx, `SELECT total_changes(), (SELECT data_version FROM pragma_data_version)`).Scan(&fp.totalChanges, &fp.dataVersion); err != nil {
 		return changeFingerprint{}, fmt.Errorf("live change fingerprint: %w", err)
 	}
 	return fp, nil
 }
 
-func (h *hub) build(ctx context.Context, includeNSFW bool) (*Snapshot, error) {
+func (h *hub) build(ctx context.Context, includeNSFW bool, capabilities stats.Capabilities) (*Snapshot, error) {
 	imagesResp, err := images.List(ctx, h.db, h.modelID, h.limit, h.offset, includeNSFW)
 	if err != nil {
 		return nil, err
@@ -327,8 +334,8 @@ func (h *hub) build(ctx context.Context, includeNSFW bool) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	if h.capabilities.Worker != "" {
-		statsResp.Capabilities = h.capabilities
+	if capabilities.Worker != "" {
+		statsResp.Capabilities = capabilities
 	}
 	return &Snapshot{
 		Type:   "snapshot",
