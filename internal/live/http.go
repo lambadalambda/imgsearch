@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -20,12 +21,13 @@ import (
 )
 
 const (
-	defaultPushInterval = 2 * time.Second
-	defaultImagesLimit  = 120
-	wsReadLimitBytes    = 1024
-	wsWriteTimeout      = 5 * time.Second
-	wsPongTimeout       = 60 * time.Second
-	wsPingInterval      = 30 * time.Second
+	defaultPushInterval  = 2 * time.Second
+	statsRefreshInterval = time.Second
+	defaultImagesLimit   = 120
+	wsReadLimitBytes     = 1024
+	wsWriteTimeout       = 5 * time.Second
+	wsPongTimeout        = 60 * time.Second
+	wsPingInterval       = 30 * time.Second
 )
 
 type Handler struct {
@@ -151,6 +153,9 @@ func NewHandler(h *Handler) http.Handler {
 		if err != nil {
 			return
 		}
+		h.hub.mu.Lock()
+		sub.delivered = initial
+		h.hub.mu.Unlock()
 		if err := writeWS(conn, initial); err != nil {
 			return
 		}
@@ -171,9 +176,9 @@ func NewHandler(h *Handler) http.Handler {
 }
 
 // hub computes at most one snapshot per push interval per NSFW variant and
-// fans it out to every connected client, and skips the computation entirely
-// while the database fingerprint has not moved. Without it, N open tabs cost
-// N full recomputations every interval on the single SQLite connection.
+// fans it out to every connected client. Media lists are reused until the
+// database fingerprint moves; queue stats refresh at most once per second per
+// variant. Without it, N open tabs cost N full recomputations every interval.
 type hub struct {
 	capabilities        stats.Capabilities
 	currentCapabilities func(context.Context) stats.Capabilities
@@ -183,19 +188,24 @@ type hub struct {
 	limit               int
 	offset              int
 
+	buildMu     sync.Mutex
 	mu          sync.Mutex
 	subs        map[*subscriber]struct{}
 	cached      map[bool]*Snapshot
+	statsAt     map[bool]time.Time
 	fingerprint changeFingerprint
 	running     bool
 	// computations counts full snapshot builds; tests use it to prove
-	// idle intervals are free.
+	// time-only refreshes do not rebuild media lists.
 	computations int64
 }
 
 type subscriber struct {
 	includeNSFW bool
 	ch          chan *Snapshot
+	// Immutable snapshot pointers identify generations. Cache reads by another
+	// client do not advance this subscriber's last delivered generation.
+	delivered *Snapshot
 }
 
 // changeFingerprint moves on any committed write: total_changes() covers
@@ -217,6 +227,7 @@ func newHub(db *sql.DB, modelID int64, interval time.Duration, limit int, offset
 		offset:   offset,
 		subs:     map[*subscriber]struct{}{},
 		cached:   map[bool]*Snapshot{},
+		statsAt:  map[bool]time.Time{},
 	}
 }
 
@@ -256,12 +267,17 @@ func (h *hub) loop() {
 		h.mu.Unlock()
 
 		for includeNSFW, subs := range variants {
-			snapshot, fresh, err := h.snapshot(context.Background(), includeNSFW)
-			if err != nil || !fresh {
+			snapshot, _, err := h.snapshot(context.Background(), includeNSFW)
+			if err != nil {
 				continue
 			}
 			for _, sub := range subs {
-				sub.deliver(snapshot)
+				h.mu.Lock()
+				if sub.delivered != snapshot {
+					sub.deliver(snapshot)
+					sub.delivered = snapshot
+				}
+				h.mu.Unlock()
 			}
 		}
 	}
@@ -281,8 +297,10 @@ func (s *subscriber) deliver(snapshot *Snapshot) {
 }
 
 // snapshot returns the current snapshot for a variant. fresh reports whether
-// it was rebuilt because the database changed (or was never built).
+// its content changed, including time-dependent queue statistics.
 func (h *hub) snapshot(ctx context.Context, includeNSFW bool) (*Snapshot, bool, error) {
+	h.buildMu.Lock()
+	defer h.buildMu.Unlock()
 	fp, err := h.readFingerprint(ctx)
 	if err != nil {
 		return nil, false, err
@@ -292,10 +310,31 @@ func (h *hub) snapshot(ctx context.Context, includeNSFW bool) (*Snapshot, bool, 
 	if fp != h.fingerprint {
 		h.fingerprint = fp
 		h.cached = map[bool]*Snapshot{}
+		h.statsAt = map[bool]time.Time{}
 	}
 	if cached, ok := h.cached[includeNSFW]; ok {
+		if time.Since(h.statsAt[includeNSFW]) < statsRefreshInterval {
+			h.mu.Unlock()
+			return cached, false, nil
+		}
 		h.mu.Unlock()
-		return cached, false, nil
+		updated, err := stats.RefreshQueue(ctx, h.db, h.modelID, cached.Stats)
+		if err != nil {
+			return nil, false, err
+		}
+		h.mu.Lock()
+		h.statsAt[includeNSFW] = time.Now()
+		h.mu.Unlock()
+		if reflect.DeepEqual(updated, cached.Stats) {
+			return cached, false, nil
+		}
+		refreshed := *cached
+		refreshed.Stats = updated
+		refreshed.SentAt = time.Now().UTC().Format(time.RFC3339Nano)
+		h.mu.Lock()
+		h.cached[includeNSFW] = &refreshed
+		h.mu.Unlock()
+		return &refreshed, true, nil
 	}
 	h.mu.Unlock()
 
@@ -305,6 +344,7 @@ func (h *hub) snapshot(ctx context.Context, includeNSFW bool) (*Snapshot, bool, 
 	}
 	h.mu.Lock()
 	h.cached[includeNSFW] = built
+	h.statsAt[includeNSFW] = time.Now()
 	h.computations++
 	h.mu.Unlock()
 	return built, true, nil

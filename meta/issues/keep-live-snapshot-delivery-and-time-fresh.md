@@ -24,3 +24,7 @@ A new WebSocket client's initial snapshot can rebuild the shared cache before th
 `internal/live/http.go:150–155,259–264,291–318`; `internal/stats/http.go:236–263`. Separate temporary overlay tests reproduced both defects. The connection test used clients with the same includeNSFW setting. This is separate from the existing NSFW visibility issue.
 
 Found in [the application quality audit](../../docs/reviews/2026-11-17-app-quality-audit.md).
+
+## Resolution
+
+Broadcast delivery is tracked separately from cache freshness. Time-dependent statistics refresh once per second per visibility variant without rebuilding media lists. Regression and race tests pass.

@@ -117,20 +117,12 @@ WHERE NOT EXISTS (
 		return Response{}, fmt.Errorf("count videos: %w", err)
 	}
 
-	jobKinds, err := collectJobKindStats(ctx, db, modelID)
+	var err error
+	resp, err = RefreshQueue(ctx, db, modelID, resp)
 	if err != nil {
 		return Response{}, err
 	}
-	resp.JobKinds = jobKinds
-	if embedStats, ok := jobKinds[jobkind.EmbedImage]; ok {
-		resp.Queue.Tracked = embedStats.Tracked
-		resp.Queue.Runnable = embedStats.Runnable
-		resp.Queue.Pending = embedStats.Pending
-		resp.Queue.Leased = embedStats.Leased
-		resp.Queue.Done = embedStats.Done
-		resp.Queue.Failed = embedStats.Failed
-		resp.Queue.OldestRunnableAgeSeconds = embedStats.OldestRunnableAgeSeconds
-	}
+	jobKinds := resp.JobKinds
 
 	resp.Queue.Missing = resp.ImagesTotal - resp.Queue.Tracked
 	if resp.Queue.Missing < 0 {
@@ -187,6 +179,27 @@ LIMIT 10
 	}
 	if err := rows.Err(); err != nil {
 		return Response{}, fmt.Errorf("iterate failure rows: %w", err)
+	}
+
+	return resp, nil
+}
+
+// RefreshQueue refreshes time-dependent job statistics without querying media lists.
+// It returns a new map so cached responses remain immutable for live readers.
+func RefreshQueue(ctx context.Context, db *sql.DB, modelID int64, resp Response) (Response, error) {
+	jobKinds, err := collectJobKindStats(ctx, db, modelID)
+	if err != nil {
+		return Response{}, err
+	}
+	resp.JobKinds = jobKinds
+	if embedStats, ok := jobKinds[jobkind.EmbedImage]; ok {
+		resp.Queue.Tracked = embedStats.Tracked
+		resp.Queue.Runnable = embedStats.Runnable
+		resp.Queue.Pending = embedStats.Pending
+		resp.Queue.Leased = embedStats.Leased
+		resp.Queue.Done = embedStats.Done
+		resp.Queue.Failed = embedStats.Failed
+		resp.Queue.OldestRunnableAgeSeconds = embedStats.OldestRunnableAgeSeconds
 	}
 
 	return resp, nil
