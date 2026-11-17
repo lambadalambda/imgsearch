@@ -85,6 +85,7 @@ export async function listVideos(opts: ListImagesOptions = {}): Promise<VideosPa
 
 export interface SearchTextOptions {
   query: string;
+  media?: "all" | "images" | "videos";
   limit?: number;
   offset?: number;
   includeNSFW?: boolean;
@@ -94,6 +95,7 @@ export interface SearchTextOptions {
 export async function searchText(opts: SearchTextOptions): Promise<SearchResponse> {
   const params = new URLSearchParams();
   params.set("q", opts.query);
+  params.set("media", opts.media ?? "all");
   params.set("limit", String(opts.limit ?? 48));
   params.set("offset", String(opts.offset ?? 0));
   if (opts.includeNSFW) {

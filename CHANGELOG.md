@@ -3,6 +3,7 @@
 All notable changes to this project are tracked in this file.
 
 ## Unreleased
+- feat(search): add Images only / Videos only to text search using the existing Media selector. Apply the restriction before the response limit, keep relevance ordering, and clear stale results when the selection changes.
 - fix(search): keep text-search candidate counts the same with NSFW shown or hidden, so repeated video-frame matches do not leave the shown-NSFW results short.
 - fix(lightbox): fit portrait videos and their playback controls inside the viewer instead of clipping them below the media area. Size the viewer to the visible viewport, including mobile browser bars.
 - fix(ui): mix random library images and videos by a shared seeded rank instead of fixed alternation. New shuffles put the last 200 displayed library items after unseen items, with stable retries/load-more and unchanged NSFW totals. Mixed pagination now fetches complete prefixes beyond the API's 200-item page limit.

@@ -28,12 +28,18 @@ describe("search scope presentation", () => {
     }
   });
 
-  it("never implies library type/sort preferences apply to search or collections", () => {
+  it("shows text-search media without applying library sort", () => {
     expect(filterSummary("library", "videos", "captured", false)).toBe(
       "Videos only · Date taken · NSFW hidden",
     );
     expect(filterSummary("search", "videos", "captured", true)).toBe(
-      "All media · Relevance · NSFW shown",
+      "Videos only · Relevance · NSFW shown",
+    );
+    expect(filterSummary("search", "images", "newest", false)).toBe(
+      "Images only · Relevance · NSFW hidden",
+    );
+    expect(filterSummary("search", "all", "random", false)).toBe(
+      "All media · Relevance · NSFW hidden",
     );
     expect(filterSummary("duplicates", "videos", "newest", false)).toBe(
       "Images only · NSFW hidden",

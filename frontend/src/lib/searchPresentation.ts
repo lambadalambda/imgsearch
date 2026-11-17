@@ -12,12 +12,13 @@ export function filterSummary(
   includeNSFW: boolean,
 ): string {
   const visibility = `NSFW ${includeNSFW ? "shown" : "hidden"}`;
+  const types = {
+    all: "All media",
+    images: "Images only",
+    videos: "Videos only",
+  };
+  if (mode === "search") return `${types[media]} · Relevance · ${visibility}`;
   if (mode === "library") {
-    const types = {
-      all: "All media",
-      images: "Images only",
-      videos: "Videos only",
-    };
     const orders = {
       random: "Random",
       newest: "Recently added",

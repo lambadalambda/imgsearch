@@ -67,16 +67,17 @@ export async function navigationChecks(browser, baseURL) {
     );
     assert.match(
       await page.locator("[data-filter-summary]").innerText(),
-      /All media · Relevance/,
+      /Videos only · Relevance/,
     );
     assert.equal(
-      await page.locator("[data-library-media]").count(),
-      0,
-      "unsupported type filtering is not offered in search",
+      await page.getByRole("combobox", { name: "Filter search media" }).inputValue(),
+      "videos",
+      "search uses the selected media type",
     );
+    assert.equal(await page.locator("[data-library-sort]").count(), 0);
     assert.match(
       await page.locator("[data-filter-options]").innerText(),
-      /Type and sort are available in Library only/,
+      /Sort is available in Library only/,
     );
     await page
       .getByText("Match scores are relative, not probabilities.", {

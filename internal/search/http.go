@@ -122,6 +122,13 @@ func (h *Handler) handleTextSearch(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONError(w, http.StatusBadRequest, "missing query")
 		return
 	}
+	media := strings.TrimSpace(r.URL.Query().Get("media"))
+	switch media {
+	case "", "all", "images", "videos":
+	default:
+		httputil.WriteJSONError(w, http.StatusBadRequest, "invalid media (use all, images, or videos)")
+		return
+	}
 	neg := strings.TrimSpace(r.URL.Query().Get("neg"))
 	if len(neg) > maxNegativePromptChars {
 		httputil.WriteJSONError(w, http.StatusBadRequest, fmt.Sprintf("negative prompt too long (max %d characters)", maxNegativePromptChars))
@@ -162,10 +169,22 @@ func (h *Handler) handleTextSearch(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONError(w, http.StatusInternalServerError, "result enrich failed")
 		return
 	}
-	transcriptResults, err := h.searchTranscriptEmbeddings(r.Context(), vec, searchLimit, includeNSFW)
-	if err != nil {
-		httputil.WriteJSONError(w, http.StatusInternalServerError, "transcript search failed")
-		return
+	if media == "images" || media == "videos" {
+		filtered := frameResults[:0]
+		for _, result := range frameResults {
+			if (media == "images" && result.MediaType == "image") || (media == "videos" && result.MediaType == "video") {
+				filtered = append(filtered, result)
+			}
+		}
+		frameResults = filtered
+	}
+	var transcriptResults []SearchResult
+	if media != "images" {
+		transcriptResults, err = h.searchTranscriptEmbeddings(r.Context(), vec, searchLimit, includeNSFW)
+		if err != nil {
+			httputil.WriteJSONError(w, http.StatusInternalServerError, "transcript search failed")
+			return
+		}
 	}
 	results := mergeResults(frameResults, transcriptResults, searchLimit)
 	if len(tagFilters) > 0 {

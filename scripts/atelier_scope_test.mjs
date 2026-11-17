@@ -42,6 +42,7 @@ async function waitFor(promise) {
 
 // Isolated routes exercise only replacement requests, not annotation live updates.
 export async function replacementScopeChecks(browser, baseURL) {
+  await searchMediaChecks(browser, baseURL);
   for (const mode of ["library", "search", "tag", "similar", "byimage"]) {
     const page = await browser.newPage({
       viewport: { width: 1280, height: 900 },
@@ -275,4 +276,53 @@ export async function replacementScopeChecks(browser, baseURL) {
       await page.close();
     }
   }
+}
+
+async function searchMediaChecks(browser, baseURL) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(() => {
+    localStorage.setItem("imgsearch.libraryMedia", "all");
+    const fetch = window.fetch;
+    window.fetch = (input, init) => fetch(input, { ...init, signal: undefined });
+  });
+  const release = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const completed = Promise.withResolvers();
+  const image = record(9901);
+  const video = { ...record(9902), video_id: 9902, media_type: "video", storage_path: "videos/clip-0", mime_type: "video/mp4" };
+  await page.route("**/api/search/text?*", async (route) => {
+    const media = new URL(route.request().url()).searchParams.get("media");
+    assert(["all", "images", "videos"].includes(media), "search sends selected media");
+    if (media === "images") { started.resolve(); await release.promise; }
+    await route.fulfill({ json: { results: media === "images" ? [image] : media === "videos" ? [video] : [image, video] } });
+    if (media === "images") completed.resolve();
+  });
+  try {
+    await page.goto(`${baseURL}/?q=coffee`, { waitUntil: "networkidle" });
+    await page.locator('[data-pin-key="image:9901"]').waitFor();
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    const select = page.getByRole("combobox", { name: "Filter search media" });
+    await select.waitFor();
+    await page.locator('[data-pin-key="image:9901"] [data-pin-media]').click();
+    await page.locator("[data-lightbox]").waitFor();
+    await select.evaluate((el) => { el.value = "images"; el.dispatchEvent(new Event("change", { bubbles: true })); });
+    await waitFor(started.promise);
+    assert.equal(await page.locator("[data-pin], [data-lightbox]").count(), 0, "media change removes old results and lightbox");
+    await select.selectOption("videos");
+    await page.locator('[data-pin-key="video:9902"]').waitFor();
+    release.resolve();
+    await waitFor(completed.promise);
+    await page.waitForTimeout(50);
+    assert.equal(await page.locator('[data-pin-media-type="image"]').count(), 0, "late image results do not replace videos");
+    assert.match(await page.locator("[data-filter-summary]").innerText(), /Videos only · Relevance/);
+    await select.selectOption("all");
+    await page.locator('[data-pin-key="image:9901"]').waitFor();
+    assert.equal(await page.locator("[data-pin]").count(), 2);
+  } finally {
+    release.resolve();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.close();
+  }
+  console.log("Text-search media filter and late-response checks passed");
 }

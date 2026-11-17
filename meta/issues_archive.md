@@ -1,3 +1,4 @@
+- [x] [Restrict text search by media type](issues/restrict-text-search-media.md)
 - [x] [Recover uploads from stuck SQLite transactions](issues/recover-uploads-from-stuck-transactions.md)
 - [x] [Deploy direct video summary settings](issues/deploy-direct-video-summary-settings.md)
 - [x] [Improve card metadata hierarchy](issues/improve-card-metadata-hierarchy.md)

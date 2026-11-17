@@ -83,13 +83,13 @@
       class="filter-options flex-wrap items-center gap-2 pb-2"
       class:expanded={filtersOpen}
     >
-      {#if $mode.mode === "library"}
+      {#if $mode.mode === "library" || $mode.mode === "search"}
         <label class={control}>
           <span>Media</span>
           <select
             data-library-media
             bind:value={$libraryMedia}
-            aria-label="Filter library media"
+            aria-label={$mode.mode === "search" ? "Filter search media" : "Filter library media"}
             class="min-h-11 bg-transparent font-semibold cursor-pointer"
           >
             <option value="all">Images + videos</option>
@@ -97,6 +97,8 @@
             <option value="videos">Videos only</option>
           </select>
         </label>
+      {/if}
+      {#if $mode.mode === "library"}
         <label class={control}>
           <span>Sort</span>
           <select
@@ -122,7 +124,7 @@
       </label>
       {#if ["search", "tag", "similar", "byimage"].includes($mode.mode)}
         <p class="text-xs text-muted m-0">
-          Type and sort are available in <button
+          {$mode.mode === "search" ? "Sort is" : "Type and sort are"} available in <button
             type="button"
             class="min-h-11 underline cursor-pointer"
             onclick={setLibrary}>Library</button

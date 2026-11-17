@@ -98,7 +98,7 @@
     $mode.similarTo ?? "",
     $mode.tags?.join("\u0000") ?? "",
     $mode.tagMode ?? "",
-    $mode.mode === "library" ? $libraryMedia : "",
+    ["library", "search"].includes($mode.mode) ? $libraryMedia : "",
     $mode.mode === "library" ? $librarySort : "",
     $includeNSFW ? "1" : "0",
     $dataEpoch,
@@ -219,6 +219,7 @@
         } else if (state.mode === "search" && state.query) {
           const response = await searchText({
             query: state.query,
+            media,
             limit: PAGE_SIZE,
             offset: currentOffset,
             includeNSFW: includeNsfw,
