@@ -42,3 +42,8 @@ The Atelier Rail Feed button can silently do nothing when there are no videos, n
 - `frontend/src/components/Rail.svelte`
 - `frontend/src/lib/utils.ts`
 - `scripts/ui_smoke_test_atelier.mjs`
+
+## Quality audit 2026-11-17
+
+- Live desktop/mobile Feed observation: several selected videos stayed at readyState=0 with no media error and disabled transport. HEAD on one source returned 200, video/webm, Content-Length 2921915 and Accept-Ranges bytes; this does not prove the media GET delivered bytes. Root cause is unconfirmed.
+- Source confirms a recovery gap: `play()` rejection is swallowed (`Feed.svelte:265–273`), and loading without metadata disables Play with no playback Retry (`:68,601–607,905–933`). Keep this as a playback-diagnostics/recovery follow-up, not a claimed codec or resource-loading root cause. Candidate-fetch Retry is a different action.

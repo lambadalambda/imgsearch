@@ -172,3 +172,5 @@
 - [x] [Mix random library order and deprioritize recent items](issues/mix-random-library-and-deprioritize-recent.md)
 
 - [x] [Use the upstream transcription model catalog and deploy it](issues/use-upstream-transcription-catalog.md)
+
+- [x] [Review application quality across UI, API and workers](issues/app-quality-audit-2026-11-17.md)

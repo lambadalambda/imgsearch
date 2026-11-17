@@ -60,3 +60,7 @@ This should be implemented as an adaptive local video browser, not a social feed
 - https://support.tiktok.com/en/using-tiktok/exploring-videos/how-tiktok-recommends-content
 - https://support.google.com/youtube/answer/9314355?hl=en-GB&co=GENIE.Platform%3DDesktop
 - https://fi.ee.tsinghua.edu.cn/~gaochen/papers/CIKM2023.pdf
+
+## Quality audit 2026-11-17
+
+- Confirmed from source: an empty lookahead sets `exhausted` (`Feed.svelte:470–473`), and the last queued video immediately gets the end overlay (`:1019–1040`) while playback controls are hidden (`:867`). This does not wait for playback to end. Separate candidate exhaustion from finished playback; keep controls until natural end or an explicit Next beyond the queue. Add a single-seed/empty-lookahead regression.

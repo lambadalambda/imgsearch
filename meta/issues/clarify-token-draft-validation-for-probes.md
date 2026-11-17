@@ -19,3 +19,7 @@ Settings Save uses native form validation for all six output-token limits, but t
 - Nonblocking UI review follow-up from configurable token budgets. Save validation and persistence are already covered; no production configuration changed.
 - UX05 review also found stale connection-probe feedback: unlike model fetching, an in-flight test response can reappear after the URL/model is edited or discarded. Guard probe responses by current draft/mount identity and add a deferred-response test when addressing this issue.
 - The UX05 isolated smoke fixture simplifies stored-key preservation (`api_key_set` from the current request only). Correct that fixture before expanding credential-save tests; current retention cases do not exercise a subsequent blank-key save.
+
+## Quality audit 2026-11-17
+
+- Model-list results also retain the wrong server identity: after Fetch models from A, editing Base URL to B leaves A's suggestions, count and error visible (`SettingsPane.svelte:47–59,88–103,250–313`). Clear or key results by URL/key identity, not by the selected model field. Cover a URL edit and delayed response. This extends the existing stale-probe work; no new issue is needed.
