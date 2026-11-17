@@ -223,6 +223,9 @@ export type AnnotationBackend = "native" | "openai";
 export type NativeVariant = "e4b" | "26b";
 export type TranscriptionModel = string;
 export interface TranscriptionModelOption {
+  family?: string;
+  languages?: string[];
+  long_form_strategy?: string;
   id: TranscriptionModel;
   name: string;
   size_bytes: number;

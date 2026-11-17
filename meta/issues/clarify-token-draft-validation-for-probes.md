@@ -23,3 +23,7 @@ Settings Save uses native form validation for all six output-token limits, but t
 ## Quality audit 2026-11-17
 
 - Model-list results also retain the wrong server identity: after Fetch models from A, editing Base URL to B leaves A's suggestions, count and error visible (`SettingsPane.svelte:47–59,88–103,250–313`). Clear or key results by URL/key identity, not by the selected model field. Cover a URL edit and delayed response. This extends the existing stale-probe work; no new issue is needed.
+
+## Audit fix progress
+
+Audit stale-response fixes are complete: connection responses require the current draft/mount; model lists require the current URL/key identity. Desktop/mobile deferred-response checks pass. Token-budget probe semantics remain open.

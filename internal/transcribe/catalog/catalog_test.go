@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -18,7 +19,7 @@ func TestPinnedCatalog(t *testing.T) {
 			t.Fatalf("duplicate %q", m.ID)
 		}
 		seen[m.ID] = true
-		if got, ok := ModelByID(m.ID); !ok || got != m {
+		if got, ok := ModelByID(m.ID); !ok || !reflect.DeepEqual(got, m) {
 			t.Fatalf("lookup %q = %+v, %v", m.ID, got, ok)
 		}
 	}
@@ -37,10 +38,13 @@ func TestPinnedCatalog(t *testing.T) {
 			t.Fatal(err)
 		}
 		var record struct {
-			Variant      string `json:"variant"`
-			Name         string `json:"display_name"`
-			Repo         string `json:"published_repo"`
-			Capabilities struct {
+			Variant          string   `json:"variant"`
+			Family           string   `json:"family"`
+			Languages        []string `json:"languages"`
+			LongFormStrategy string   `json:"long_form_strategy"`
+			Name             string   `json:"display_name"`
+			Repo             string   `json:"published_repo"`
+			Capabilities     struct {
 				Transcribe struct {
 					Supported bool `json:"supported"`
 				} `json:"transcribe"`
@@ -70,8 +74,8 @@ func TestPinnedCatalog(t *testing.T) {
 		for _, d := range record.Downloads {
 			if d.Quant == "Q8_0" {
 				matched = true
-				want := Model{ID: record.Variant, Name: record.Name, FileName: d.Filename, SizeBytes: d.Size, URL: "https://huggingface.co/" + record.Repo + "/resolve/main/" + d.Filename}
-				if m != want {
+				want := Model{ID: record.Variant, Name: record.Name, Family: record.Family, Languages: record.Languages, LongFormStrategy: record.LongFormStrategy, FileName: d.Filename, SizeBytes: d.Size, URL: "https://huggingface.co/" + record.Repo + "/resolve/main/" + d.Filename}
+				if !reflect.DeepEqual(m, want) {
 					t.Errorf("%s = %+v, want %+v", m.ID, m, want)
 				}
 			}
@@ -89,6 +93,17 @@ func TestModelsAreIndependent(t *testing.T) {
 	models := Models()
 	id := models[0].ID
 	models[0].ID = "changed"
+	language := models[0].Languages[0]
+	models[0].Languages[0] = "changed"
+	lookup, _ := ModelByID(id)
+	if lookup.Languages[0] != language {
+		t.Fatal("Models changed catalog languages")
+	}
+	lookup.Languages[0] = "changed"
+	again, _ := ModelByID(id)
+	if again.Languages[0] != language {
+		t.Fatal("ModelByID changed catalog languages")
+	}
 	if got := Models()[0].ID; got != id {
 		t.Fatalf("catalog changed to %q", got)
 	}

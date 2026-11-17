@@ -38,10 +38,13 @@ func generate(source, output string) error {
 			return err
 		}
 		var record struct {
-			Variant      string `json:"variant"`
-			Name         string `json:"display_name"`
-			Repo         string `json:"published_repo"`
-			Capabilities struct {
+			Variant          string   `json:"variant"`
+			Family           string   `json:"family"`
+			Languages        []string `json:"languages"`
+			LongFormStrategy string   `json:"long_form_strategy"`
+			Name             string   `json:"display_name"`
+			Repo             string   `json:"published_repo"`
+			Capabilities     struct {
 				Transcribe struct {
 					Supported bool `json:"supported"`
 				} `json:"transcribe"`
@@ -69,7 +72,7 @@ func generate(source, output string) error {
 					return fmt.Errorf("%s: invalid Q8_0 download", file)
 				}
 				matches++
-				models = append(models, catalog.Model{ID: record.Variant, Name: record.Name, SizeBytes: d.Size, FileName: d.Filename, URL: "https://huggingface.co/" + record.Repo + "/resolve/main/" + d.Filename})
+				models = append(models, catalog.Model{ID: record.Variant, Name: record.Name, Family: record.Family, Languages: record.Languages, LongFormStrategy: record.LongFormStrategy, SizeBytes: d.Size, FileName: d.Filename, URL: "https://huggingface.co/" + record.Repo + "/resolve/main/" + d.Filename})
 			}
 		}
 		if matches != 1 {

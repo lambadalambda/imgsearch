@@ -18,6 +18,17 @@
   ] as const;
 
   const loaded = $derived($settingsDraft.loaded);
+  const transcriptionGroups = $derived.by(() => {
+    const groups = new Map<string, NonNullable<typeof loaded>["transcription_models"]>();
+    for (const model of loaded?.transcription_models ?? []) {
+      const family = model.family ? model.family.replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase()) : "Startup configuration";
+      groups.set(family, [...(groups.get(family) ?? []), model]);
+    }
+    return Array.from(groups, ([family, models]) => ({ family, models: models ?? [] }));
+  });
+  const selectedTranscription = $derived(loaded?.transcription_models?.find(model => model.id === $settingsDraft.form.transcriptionModel));
+  const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
+  const transcriptionLanguages = $derived(selectedTranscription?.languages?.map(code => languageNames.of(code) || code) ?? []);
   const saving = $derived($settingsDraft.saving);
   const loadError = $derived($settingsDraft.loadError);
   const saveError = $derived($settingsDraft.saveError);
@@ -25,8 +36,10 @@
   let testing = $state(false);
   let testResult = $state<{ ok: boolean; error?: string } | null>(null);
   let fetchingModels = $state(false);
-  let modelsError = $state("");
-  let models = $state<string[]>([]);
+  const remoteIdentity = $derived(JSON.stringify([$settingsDraft.form.baseUrl, $settingsDraft.form.apiKey, $settingsDraft.clearApiKey]));
+  let modelResult = $state<{ identity: string; models: string[]; error: string } | null>(null);
+  const models = $derived(modelResult?.identity === remoteIdentity ? modelResult.models : []);
+  const modelsError = $derived(modelResult?.identity === remoteIdentity ? modelResult.error : "");
   let confirmReannotate = $state(false);
   let reannotating = $state(false);
   let reannotateNotice = $state("");
@@ -61,8 +74,7 @@
   function discard() {
     settingsDraft.discard();
     onEdit();
-    models = [];
-    modelsError = "";
+    modelResult = null;
   }
 
   const dirty = $derived(isSettingsDirty($settingsDraft));
@@ -76,10 +88,12 @@
 
   async function runTest() {
     if (testing || saving) return;
+    const version = editVersion;
     testing = true;
     testResult = null;
     try {
-      testResult = await testAnnotationConnection(toRequest());
+      const result = await testAnnotationConnection(toRequest());
+      if (mounted && version === editVersion) testResult = result;
     } finally {
       testing = false;
     }
@@ -88,18 +102,19 @@
   async function fetchModels() {
     if (fetchingModels || saving) return;
     const version = editVersion;
+    const identity = remoteIdentity;
     fetchingModels = true;
-    modelsError = "";
+    modelResult = null;
     try {
       const result = await listAnnotationModels(toRequest());
       if (!mounted || saving || version !== editVersion) return;
-      models = result.models;
-      if (result.error) {
-        modelsError = result.error;
-      } else if (models.length === 0) {
-        modelsError = "The server returned no models.";
-      } else if (!$settingsDraft.form.model) {
-        $settingsDraft.form.model = models[0];
+      modelResult = {
+        identity,
+        models: result.models,
+        error: result.error || (result.models.length === 0 ? "The server returned no models." : ""),
+      };
+      if (result.models.length > 0 && !$settingsDraft.form.model) {
+        $settingsDraft.form.model = result.models[0];
       }
     } finally {
       fetchingModels = false;
@@ -349,11 +364,28 @@
         <div>
           <label class={labelClass} for="settings-transcription-model">Video transcription model</label>
           <select id="settings-transcription-model" name="transcription_model" data-settings-transcription-model class={inputClass} bind:value={$settingsDraft.form.transcriptionModel} aria-describedby="settings-transcription-help">
-            {#each loaded?.transcription_models ?? [] as model (model.id)}
-              <option value={model.id}>{model.name}{model.size_bytes > 0 ? ` — Q8_0, ${Math.round(model.size_bytes / 1_000_000)} MB` : ""}</option>
+            {#each transcriptionGroups as group (group.family)}
+              <optgroup label={group.family}>
+                {#each group.models as model (model.id)}
+                  <option value={model.id}>{model.name}{model.size_bytes > 0 ? ` — Q8_0, ${Math.round(model.size_bytes / 1_000_000)} MB` : ""}</option>
+                {/each}
+              </optgroup>
             {/each}
           </select>
-          <p id="settings-transcription-help" class="m-0 mt-1.5 text-[12.5px] text-muted-2">For transcribe.cpp models, the selected GGUF files download on the first job. CLI setup is required on the worker before use. Parakeet ONNX uses the worker's startup configuration, including -parakeet-onnxruntime-lib and related flags. Some models have shorter audio limits or require a source-language hint; see docs/video-transcription.md. Saving changes applies to subsequent transcription jobs; existing transcripts stay unchanged.</p>
+          <p id="settings-transcription-help" class="m-0 mt-1.5 text-[12.5px] text-muted-2">For transcribe.cpp models, the selected GGUF files download on the first job. CLI setup is required on the worker before use. Parakeet ONNX uses the worker's startup configuration, including -parakeet-onnxruntime-lib and related flags. Saving changes applies to subsequent transcription jobs; existing transcripts stay unchanged.</p>
+          <div data-transcription-details class="mt-2 text-[12.5px] text-muted-2">
+            {#if transcriptionLanguages.length > 6}
+              <details><summary class="cursor-pointer">{transcriptionLanguages.length} supported languages</summary><p>{transcriptionLanguages.join(", ")}</p></details>
+            {:else if transcriptionLanguages.length > 0}
+              <p class="m-0">Languages: {transcriptionLanguages.join(", ")}</p>
+            {/if}
+            {#if selectedTranscription?.long_form_strategy && selectedTranscription.long_form_strategy !== "chunked-unbounded"}
+              <p class="m-0 mt-1">This model has an input or output length limit. Long clips can fail or produce incomplete text; Imgsearch does not add automatic chunking.</p>
+            {/if}
+            {#if selectedTranscription?.family === "canary"}
+              <p class="m-0 mt-1">Canary defaults to English. Source-language selection is not available here.</p>
+            {/if}
+          </div>
         </div>
       </section>
 

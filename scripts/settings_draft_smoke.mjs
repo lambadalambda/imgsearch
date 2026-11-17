@@ -60,6 +60,12 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
       assert.equal(await control.inputValue(), value, "native picker retains selection between input and change");
     };
     await nativeSelect(transcription, "parakeet-unified-en-0.6b");
+    assert(await transcription.locator("optgroup").count() > 1, "models grouped by family");
+    assert.match(await page.locator("[data-transcription-details]").innerText(), /English/);
+    await nativeSelect(transcription, "canary-1b");
+    assert.match(await page.locator("[data-transcription-details]").innerText(), /defaults to English/);
+    assert.match(await page.locator("[data-transcription-details]").innerText(), /length limit/);
+    await nativeSelect(transcription, "parakeet-unified-en-0.6b");
     await nativeSelect(variant, "26b");
     await page.getByRole("button", { name: "Discard changes", exact: true }).click();
     assert.equal(await videoMode.isDisabled(), true, "native retains the frame-description path");
@@ -204,6 +210,27 @@ export async function settingsDraftChecks(browser, baseURL, initialSettings) {
     await page.reload({ waitUntil: "networkidle" });
     assert.equal(await page.locator("[data-settings-api-key]").inputValue(), "", "accepted reload drops unsaved key");
     assert.equal(await warningArmed(), false, "reloaded baseline is clean");
+    // Model suggestions belong to the server/key that returned them.
+    await page.route("**/api/settings/annotation/models", route => route.fulfill({ json: { models: ["server-a-model"] } }));
+    await page.locator("[data-settings-fetch-models]").click();
+    await page.locator("[data-settings-models-count]").waitFor();
+    await page.locator("[data-settings-model]").fill("another-model");
+    assert.equal(await page.locator("#settings-model-options option").count(), 1, "model edit keeps server suggestions");
+    await page.locator("[data-settings-base-url]").fill("https://other.test/v1");
+    assert.equal(await page.locator("#settings-model-options option").count(), 0, "URL edit removes previous server suggestions");
+    assert.equal(await page.locator("[data-settings-models-count]").count(), 0);
+    // A late connection result must not validate an edited draft.
+    let releaseProbe;
+    const probeGate = new Promise(resolve => { releaseProbe = resolve; });
+    await page.route("**/api/settings/annotation/test", async route => { await probeGate; await route.fulfill({ json: { ok: true } }); });
+    const requestedProbe = page.waitForRequest("**/api/settings/annotation/test");
+    await page.getByRole("button", { name: "Test connection", exact: true }).click();
+    await requestedProbe;
+    await page.locator("[data-settings-model]").fill("edited-during-probe");
+    releaseProbe();
+    await page.waitForFunction(() => !document.querySelector("[data-settings-test]")?.disabled);
+    assert.equal(await page.locator("[data-settings-test-result]").count(), 0, "late connection result is ignored");
+    await discard.click();
     await page.close();
   }
   console.log("UX05 desktop/mobile draft retention, save lifecycle, reload warning and credential checks passed");
