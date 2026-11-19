@@ -52,3 +52,5 @@
 - [ ] [Investigate mtmd vision embedding gap against transformers](issues/investigate-mtmd-vision-reference-gap.md)
 
 - [ ] [Keep Blend controls above the tag bar when scrolling](issues/keep-blend-controls-above-the-tag-bar.md)
+
+- [ ] [Simplify Atelier browsing and Blend composition](issues/simplify-atelier-browsing-and-blend-composition.md)

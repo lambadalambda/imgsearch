@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="review.css" />
+    <title>Current interface audit · Atelier review</title>
+  </head>
+  <body>
+    <header>
+      <strong>Atelier / Design desk</strong>
+      <nav aria-label="Review pages">
+        <a href="index.html">Concepts</a><a href="audit.html">Audit</a
+        ><a href="coverage.html">Feature map &amp; checks</a>
+      </nav>
+    </header>
+    <main>
+      <small>Current interface / read-only field review</small>
+      <h1>What gets between the user and the image?</h1>
+      <p class="lede">
+        The largest interruption is the search composer. Adding one reference to
+        a 900 px desktop view pushed the first library card just below the fold.
+        The app still had 48 cards; the user could no longer see what they were
+        choosing from.
+      </p>
+      <p>
+        <a href="#findings">Priorities</a> ·
+        <a href="#evidence">Live checks</a> ·
+        <a href="#history">What improved</a> ·
+        <a href="coverage.html">Controls, tests and limits</a>
+      </p>
+      <aside class="call">
+        <b>Start here:</b> separate draft composition from browsing; then make a
+        failed folder import recoverable without picking files again. Neither
+        needs a new backend or a full visual rewrite.
+      </aside>
+      <h2 id="findings">Findings in implementation order</h2>
+      <p>
+        <b>High</b> interrupts a primary task or risks substantial repeat work.
+        <b>Medium</b> adds avoidable navigation, touch effort or uncertainty.
+        <b>Low</b> is a local clarity fix. Severity is a design judgment, not an
+        incident rating. “Live” means I exercised the current UI. “Source only”
+        means I did not induce the state on production.
+      </p>
+      <section class="find">
+        <small>High · Live + source</small>
+        <h3>1. The draft takes the place of the source tray</h3>
+        <p>
+          At 1440 × 900, Library → Images only → Date taken → Add to Blend: the
+          draft measured 508 px high and the first card started at y=903. On the
+          phone, one Avoid reference put the first card at y=755 of 844. “Browse
+          Library to add more” changes mode, but the open draft still precedes
+          the library.
+        </p>
+        <p>
+          <b>Change:</b> Keep a compact recipe handle by the results. Expand
+          into a side sheet, or pin the recipe beside a source tray as in Bench.
+          Show applied references separately from pending changes.
+        </p>
+        <p>
+          <b>Acceptance check:</b> Add two library references and change one
+          role without hunting for the next card. No result request until Apply.
+          Returning from the picker must keep the draft.
+        </p>
+      </section>
+      <section class="find">
+        <small>High · Source only</small>
+        <h3>2. Retrying a folder can mean finding its files again</h3>
+        <p>
+          Upload.svelte revives a failed row only if the same candidate is
+          selected again. After a summary, Choose a folder disappears. A dropped
+          folder can still be supplied, but the user has to know that. A fresh
+          upload from Settings, a collection or a search also calls setLibrary()
+          if any item was created. Closing mid-run aborts and clears rows,
+          including the receipt.
+        </p>
+        <p>
+          <b>Change:</b> Keep the queue and paths in the tab. Offer Retry
+          failed, separate Stop remaining from Close, and offer “View added
+          media” rather than changing destination. Do not resend successes or
+          duplicates.
+        </p>
+        <p>
+          <b>Acceptance check:</b> Use two same-named files in different
+          folders, one duplicate and one failed batch. Retry just the failed
+          paths. Closing the receipt must return to the original view.
+        </p>
+      </section>
+      <section class="find">
+        <small>Medium · Live + source</small>
+        <h3>3. Card target size favors query construction over browsing</h3>
+        <p>
+          At 390 px the first sampled video card had 26 px-high Similar, Save,
+          Feed and More controls; Add to Blend and Avoid in Blend each got 44
+          px. At desktop width one sampled card was 640 px tall. This is a
+          target hierarchy issue, not a claim that a 26 px button automatically
+          fails WCAG.
+        </p>
+        <p>
+          <b>Change:</b> Make the whole image the primary target. Put collection
+          and search actions in one consistent action row or viewer. Expose
+          Use/Avoid on every tile only in composition mode.
+        </p>
+        <p>
+          <b>Acceptance check:</b> At phone width, open, save and return using
+          named touch targets around 44 px high. Every card action must also be
+          keyboard reachable without hover.
+        </p>
+      </section>
+      <section class="find">
+        <small>Medium · Live + source</small>
+        <h3>
+          4. Search has three ways to change context, with different submission
+          rules
+        </h3>
+        <p>
+          Search in the rail focuses a field; from Settings it goes to Library
+          first. A tag replaces the query. Similar immediately runs a one-anchor
+          query. SearchBar auto-submits the first single external reference; the
+          equivalent library reference opens an unapplied draft. Avoid can
+          inherit text or a Similar anchor. The scope line and tag warning help,
+          but are far from the action that changes the mode.
+        </p>
+        <p>
+          <b>Change:</b> Give the query a single home. Keep Find similar as the
+          one-step path. Label external image selection as a reference, not a
+          library import. Use explicit Apply for composition, tell the user when
+          a tag replaces a query, and show the last applied recipe on reopen.
+        </p>
+        <p>
+          <b>Acceptance check:</b> From text results add Avoid, inspect the
+          retained steering, adjust balance and cancel without changing the
+          previous results. Type and order must appear only where they apply.
+        </p>
+      </section>
+      <section class="find">
+        <small>Medium · Live + source</small>
+        <h3>
+          5. The route from a failed step to the relevant setting is longer than
+          it looks
+        </h3>
+        <p>
+          Statistics has four health cards and a useful distinction between
+          Waiting, Processing and Failed. Both “Open annotation settings” and
+          “Open transcription settings” point to /?view=settings. In the sampled
+          390 px Settings view, frames per new video began at y=1799 and the
+          first image budget at y=2453. The entire page was 3342 px high. Save
+          is sticky; the problem is locating the right field, not a missing Save
+          button.
+        </p>
+        <p>
+          <b>Change:</b> Link recovery advice directly to the matching settings
+          section. Group by job: annotation backend, speech, sampling, budgets.
+          Keep active worker and unsaved draft distinct. Put whole-library
+          re-annotation outside routine saving.
+        </p>
+        <p>
+          <b>Acceptance check:</b> From transcription recovery, land on the
+          model selector. Switch sections with edits pending; save once. Confirm
+          that showing the direct-frame option does not imply native supports
+          it.
+        </p>
+      </section>
+      <section class="find">
+        <small>Medium · Live + source</small>
+        <h3>6. Feed launch does not tell the user which job it will do</h3>
+        <p>
+          Rail Feed starts from a random video; card Feed starts with that card.
+          A title attribute explains the random route, not the persistent label.
+          One desktop launch reached readyState 0 with playback Retry present
+          and Next available. This does not establish a broken file, server or
+          codec. A queue fetch failure is a different problem from a clip that
+          will not play.
+        </p>
+        <p>
+          <b>Change:</b> Name the starting point (“Random video” versus “Related
+          to this video”). Keep seed and position in view. Scope Retry to
+          playback or next batch; leave Skip, Back and Close reachable.
+        </p>
+        <p>
+          <b>Acceptance check:</b> With one unsupported clip and a working
+          neighbor, move forward without restarting the session. Exhaustion must
+          not cover the last playing clip.
+        </p>
+      </section>
+      <section class="find">
+        <small>Medium · Source only</small>
+        <h3>7. A Settings read error has no local exit into recovery</h3>
+        <p>
+          SettingsPane shows “Couldn’t load settings” and “Settings
+          unavailable.” It loads on mount and offers no Retry there. In the same
+          app, Statistics offers Retry health refresh and Collections has Retry.
+          An empty filtered library can say “No videos yet. Click Upload” even
+          when the useful action is to inspect visibility or media type.
+        </p>
+        <p>
+          <b>Change:</b> Use a common recovery pattern: name the failed request,
+          keep the scope or last snapshot, and place Retry beside the message.
+          Differentiate empty archive, empty filter and no matches.
+        </p>
+        <p>
+          <b>Acceptance check:</b> Fail the first settings read in a fixture,
+          recover without navigating away, and keep any unsaved draft. A
+          hidden-only result should offer visibility review without silently
+          changing the global policy.
+        </p>
+      </section>
+      <section class="find">
+        <small>Low · Live + source</small>
+        <h3>8. “Transcript” disappears when there is nothing to show</h3>
+        <p>
+          The sampled mobile video viewer contained File details but no
+          Transcript. Lightbox renders the transcript disclosure only for
+          nonblank text. Statistics correctly warns that completed empty
+          transcripts cannot distinguish no audio from no recognized speech.
+          Silence in the viewer conveys none of that.
+        </p>
+        <p>
+          <b>Change:</b> Keep a small transcript status for videos: show text if
+          present; show “No transcript available” otherwise. Link to processing
+          health. Do not infer silence, failure or pending work without
+          item-level evidence.
+        </p>
+        <p>
+          <b>Acceptance check:</b> A video with text, one with completed empty
+          text and one with unknown status must not all suggest the same fix.
+        </p>
+      </section>
+      <section class="find">
+        <small>Low · Source only</small>
+        <h3>9. Consolidation asks for a choice before the comparison</h3>
+        <p>
+          DuplicateGroup places Review consolidation above the keeper radios and
+          the full-image two-up/flip comparison. The separate preview is good
+          protection, but the first prominent action arrives before the evidence
+          for choosing the keeper.
+        </p>
+        <p>
+          <b>Change:</b> Put the review action after the comparison or in a
+          sticky summary: keeper filename, other entries, affected collections
+          and disk policy. Keep metadata conflicts blocking.
+        </p>
+        <p>
+          <b>Acceptance check:</b> Pick a non-default keeper, flip comparison
+          twice, and read the matching keeper name in the final confirmation.
+          Cancel must leave the group unchanged.
+        </p>
+      </section>
+      <h2 id="evidence">Read-only checks on b643e44</h2>
+      <p>
+        19 November 2026. I opened the user-supplied live site in new, isolated
+        agent-browser sessions. These are viewport and control measurements, not
+        production screenshots. They describe the sample I saw; library order,
+        item shape and result counts can change.
+      </p>
+      <div class="table">
+        <table>
+          <thead>
+            <tr>
+              <th>Route</th>
+              <th>Observation</th>
+              <th>Boundary</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Library · 1440 × 900</td>
+              <td>
+                Seven named navigation actions. 48 articles; first at y=362.75,
+                width 290. Text search for a generic color showed Library scope,
+                media filter, relevance and no sort selector. Card Similar
+                switched the scope.
+              </td>
+              <td>Read only. No ranked-quality claim.</td>
+            </tr>
+            <tr>
+              <td>Blend · both widths</td>
+              <td>
+                Used an existing library image on desktop. On phone, card Avoid
+                alone disabled Apply; adding steering text allowed Apply. The
+                submitted chip appeared, scope became Image search · Library and
+                29 pins rendered without a request error.
+              </td>
+              <td>
+                Only indexed media references. No local files sent, no library
+                import. External-file behavior from source.
+              </td>
+            </tr>
+            <tr>
+              <td>Mobile browse · 390 × 844</td>
+              <td>
+                Library, Search, Collections, More. More exposed Settings,
+                Statistics, Duplicates and Feed. No horizontal overflow at the
+                sampled Library or Settings view. Filters revealed media type.
+                Browse tags → one tag yielded Browse tag · Library. Search from
+                Settings focused the search field.
+              </td>
+              <td>
+                Resized Chromium, not a physical touch device. NSFW visibility
+                and flags were not changed.
+              </td>
+            </tr>
+            <tr>
+              <td>Viewer &amp; Feed</td>
+              <td>
+                Opened desktop image viewer and save picker without changing
+                membership. A phone video opened a 390 × 844 dialog with video
+                and File details. Tried right arrow then Escape. Desktop Feed
+                launched; one later sample had readyState 0, playback Retry and
+                an enabled Next.
+              </td>
+              <td>
+                No live edit, deletion, flag, re-annotation or decoded-video
+                claim. No transcript in the sampled phone viewer.
+              </td>
+            </tr>
+            <tr>
+              <td>Collections, Duplicates, Upload</td>
+              <td>
+                Collections index had three management controls and a create
+                field. Duplicate scan returned the empty state at the sampled
+                sensitivity. Upload opened with Choose a folder and disabled
+                submit; Escape closed it.
+              </td>
+              <td>
+                No collection, consolidation, retry or file submission.
+                Populated duplicate group and queue outcomes from source.
+              </td>
+            </tr>
+            <tr>
+              <td>Settings &amp; Statistics</td>
+              <td>
+                Desktop document heights 1831 and 2176 px respectively. Four
+                health steps rendered. Phone Settings action bar initially at
+                y=272.5. No setting changed.
+              </td>
+              <td>
+                No model fetch, remote probe, worker check or job execution.
+                Times and heights are samples, not benchmarks.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <h2 id="history">What improved since the earlier reviews</h2>
+      <p>
+        The September review is history, not a list of current defects. The
+        phone now has four navigation targets and a More panel. Search gives
+        scope, library sort is separated from relevance, and the save picker
+        distinguishes membership from deleting media. Keep those improvements.
+        Current Duplicates source says “Identical visual hash,” explains
+        transitive matches, previews affected collections and retains disk
+        files. Current Settings keeps a tab-local draft and has sticky
+        Save/Discard. Do not undo these protections to simplify the page.
+      </p>
+      <p>
+        The November quality review notes follow-up fixes. The current viewer
+        captures a specific delete target; the safety fixture checks focus in
+        the confirmation. The current Feed has an explicit playback retry; I saw
+        it live. I did not reproduce an old delete race, test indexing
+        correctness or establish a cause for the sampled playback state. See the
+        <a href="coverage.html">feature map</a> for source and test anchors.
+      </p>
+      <h2>Decision</h2>
+      <p>
+        Prototype Folio’s browsing model and Bench’s on-demand composition
+        together. Before choosing a shell, ask a user to find a related image,
+        exclude one trait, save the result, then return to the starting
+        collection. Check whether they can name the applied query at each step.
+        Separately, test a mixed-result folder import. A good gallery layout
+        cannot make a failed batch recoverable.
+      </p>
+      <p>
+        <a href="index.html">Compare all four concepts</a> ·
+        <a href="coverage.html">Feature map and verification</a>
+      </p>
+    </main>
+    <footer>Atelier · read-only review · b643e44</footer>
+  </body>
+</html>

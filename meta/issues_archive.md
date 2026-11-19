@@ -191,3 +191,5 @@
 - [x] [Use library images as Blend references](issues/use-library-images-as-blend-references.md)
 
 - [x] [Add Avoid and video-frame references to Blend](issues/add-avoid-and-video-frame-blend-references.md)
+
+- [x] [Audit and redesign the Atelier UI](issues/audit-and-redesign-atelier-ui.md)
