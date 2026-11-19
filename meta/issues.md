@@ -50,3 +50,5 @@
 
 - [ ] [Watch Ovis-Embedding-Omni-3B for audio embeddings](issues/watch-ovis-omni-audio-embeddings.md)
 - [ ] [Investigate mtmd vision embedding gap against transformers](issues/investigate-mtmd-vision-reference-gap.md)
+
+- [ ] [Keep Blend controls above the tag bar when scrolling](issues/keep-blend-controls-above-the-tag-bar.md)
