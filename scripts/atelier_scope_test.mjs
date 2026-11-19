@@ -202,7 +202,7 @@ export async function replacementScopeChecks(browser, baseURL) {
           .click();
       else if (mode === "similar")
         await unsafe.locator('[data-pin-action="similar"]').click();
-      else if (mode === "byimage")
+      else if (mode === "byimage") {
         await page
           .locator('input[type="file"][accept="image/*"]')
           .setInputFiles({
@@ -210,7 +210,8 @@ export async function replacementScopeChecks(browser, baseURL) {
             mimeType: "image/png",
             buffer: Buffer.from([4, 5, 6]),
           });
-      else {
+        await page.getByRole("button", { name: "Apply Blend", exact: true }).click();
+      } else {
         await page.locator("#atelier-search").fill("new-query");
         await page.locator("#atelier-search").press("Enter");
       }

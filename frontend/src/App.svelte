@@ -240,7 +240,9 @@
           total = response.total ?? response.results.length;
         } else if (state.mode === "byimage" && image) {
           const response = await searchByImage({
-            file: image.file,
+            files: image.files,
+            text: image.text,
+            textWeight: image.textWeight,
             limit: PAGE_SIZE,
             includeNSFW: includeNsfw,
             signal: ac.signal,

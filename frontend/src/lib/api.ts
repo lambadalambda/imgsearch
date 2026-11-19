@@ -122,7 +122,10 @@ export async function searchSimilar(opts: SimilarSearchOptions): Promise<SearchR
 }
 
 export interface ByImageSearchOptions {
-  file: File | Blob;
+  file?: File | Blob;
+  files?: readonly (File | Blob)[];
+  text?: string;
+  textWeight?: number;
   limit?: number;
   includeNSFW?: boolean;
   signal?: AbortSignal;
@@ -134,7 +137,17 @@ export async function searchByImage(opts: ByImageSearchOptions): Promise<SearchR
   params.set("limit", String(opts.limit ?? 48));
   if (opts.includeNSFW) params.set("include_nsfw", "1");
   const form = new FormData();
-  form.append("file", opts.file, opts.file instanceof File ? opts.file.name : "query");
+  const files = opts.files ?? (opts.file ? [opts.file] : []);
+  const text = opts.text?.trim() ?? "";
+  const weight = opts.textWeight ?? 0.5;
+  if (files.length < 1 || files.length > 8) throw new Error("Choose 1 to 8 reference images.");
+  if (files.reduce((sum, file) => sum + file.size, 0) > 64 * 1024 * 1024) throw new Error("Reference images must total 64 MiB or less.");
+  if (!Number.isFinite(weight) || weight < 0 || weight > 1) throw new Error("Text weight must be between 0 and 1.");
+  for (const file of files) form.append("file", file, file instanceof File ? file.name : "query");
+  if (text) {
+    form.append("text", text);
+    form.append("text_weight", String(weight));
+  }
   const response = await fetch(`/api/search/by-image?${params.toString()}`, {
     method: "POST",
     credentials: "same-origin",

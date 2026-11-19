@@ -14,9 +14,9 @@ function readURL(hasQueryImage = false): AppMode {
 function writeURL(state: AppMode, replace: boolean): void {
   if (typeof window === "undefined") return;
   const targetSearch = searchFor(state);
-  // Blob URLs identify the retained file across entries without storing blobs
-  // in history. They also cannot match a new file after a reload.
-  const queryImageKey = state.mode === "byimage" ? get(queryImage)?.previewUrl : undefined;
+  // Each submission has its own identity. Only the latest query is retained;
+  // unavailable history entries fall back to the library.
+  const queryImageKey = state.mode === "byimage" ? get(queryImage)?.id : undefined;
   const historyState = queryImageKey ? { queryImageKey } : null;
   // Re-asserting the current view (e.g. re-submitting the same search) must
   // not pile up duplicate history entries.
@@ -50,7 +50,7 @@ if (typeof window !== "undefined") {
     restoringFromHistory = true;
     try {
       const image = get(queryImage);
-      mode.set(readURL(!!image && image.previewUrl === window.history.state?.queryImageKey));
+      mode.set(readURL(!!image && image.id === window.history.state?.queryImageKey));
     } finally {
       restoringFromHistory = false;
     }
@@ -97,16 +97,29 @@ export interface QueryImage {
   file: File | Blob;
   name: string;
   previewUrl: string;
+  files: readonly (File | Blob)[];
+  text: string;
+  textWeight: number;
 }
 
 export const queryImage = writable<QueryImage | null>(null);
-let queryImageSeq = 0;
+let queryImageSeq = Date.now();
 
 export function setByImage(file: File | Blob, name = "pasted image"): void {
+  setBlend([file], "", 0.5, name);
+}
+
+export function setBlend(files: readonly (File | Blob)[], text = "", textWeight = 0.5, name?: string): void {
+  if (!files.length || files.length > 8) throw new Error("Choose 1 to 8 reference images.");
+  if (files.reduce((sum, file) => sum + file.size, 0) > 64 * 1024 * 1024) throw new Error("Reference images must total 64 MiB or less.");
+  if (!Number.isFinite(textWeight) || textWeight < 0 || textWeight > 1) throw new Error("Text weight must be between 0 and 1.");
   const previous = get(queryImage);
   if (previous) URL.revokeObjectURL(previous.previewUrl);
+  const file = files[0];
   queryImageSeq += 1;
-  queryImage.set({ id: queryImageSeq, file, name, previewUrl: URL.createObjectURL(file) });
+  queryImage.set({ id: queryImageSeq, file, files: [...files], text: text.trim(), textWeight,
+    name: name ?? (files.length === 1 && file instanceof File ? file.name : `${files.length} reference images`),
+    previewUrl: URL.createObjectURL(file) });
   mode.set({ mode: "byimage" });
 }
 
