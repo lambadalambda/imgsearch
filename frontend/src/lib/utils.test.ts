@@ -115,6 +115,13 @@ describe("image thumbnail URLs", () => {
     }
   });
 
+  it("keeps video transcripts from library and search responses", () => {
+    const video = { ...image, video_id: 4, transcript_text: "First line.\nSecond line." };
+    for (const pin of [pinFromVideo(video), pinFromSearchResult({ ...video, media_type: "video", distance: 0.2 })]) {
+      expect(pin).toMatchObject({ transcriptText: video.transcript_text });
+    }
+  });
+
   it("keeps video previews and original media unchanged even if thumbnail_path is present", () => {
     const video = { ...image, ...thumbnail, video_id: 4, preview_path: "images/frame.jpg", storage_path: "videos/original.mp4" };
     for (const pin of [pinFromVideo(video), pinFromSearchResult({ ...video, media_type: "video", distance: 0.2 })]) {

@@ -28,6 +28,7 @@ export interface ImageRecord {
 }
 
 export interface VideoRecord extends ImageRecord {
+  transcript_text?: string;
   video_id: number;
   preview_path?: string;
   preview_width?: number;
@@ -37,6 +38,7 @@ export interface VideoRecord extends ImageRecord {
 }
 
 export interface SearchResult {
+  transcript_text?: string;
   image_id: number;
   media_type: MediaType;
   video_id?: number;
@@ -193,6 +195,7 @@ export interface Pin {
   title: string;
   summary?: string;
   fullDescription?: string;
+  transcriptText?: string;
   filename: string;
   tags: string[];
   /** 0-1 similarity (1 - distance) when this pin came from a search result. */

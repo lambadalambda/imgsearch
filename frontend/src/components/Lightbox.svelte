@@ -286,6 +286,15 @@
           </section>
         {/if}
 
+        {#if pin.mediaType === "video" && pin.transcriptText?.trim()}
+          {#key pin.key}
+            <details data-lightbox-transcript class="mt-4 text-ink-2">
+              <summary tabindex="0" class="min-h-11 py-3 text-sm font-semibold cursor-pointer">Transcript</summary>
+              <p class="mt-1 mb-0 text-[13.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{pin.transcriptText}</p>
+            </details>
+          {/key}
+        {/if}
+
         <div class="flex flex-wrap items-center gap-2 mt-[14px]">
           {#if pin.matchScore !== undefined}
             <span

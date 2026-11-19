@@ -2,6 +2,40 @@ import assert from "node:assert/strict";
 
 export async function safetyChecks(browser, baseURL) {
   const cases = {
+    async transcript(page) {
+      const text = "First line.\nTranscript <b>is plain text</b>. " + "word".repeat(100);
+      const results = [text, "Other speech.", "  "].map((transcript_text, i) => ({
+        media_type: "video", video_id: 300 + i, image_id: 7000 + i,
+        storage_path: `videos/${i}.mp4`, preview_path: `images/${i}.jpg`,
+        original_name: `clip-${i}.mp4`, mime_type: "video/mp4", width: 720, height: 1280,
+        title: `Video ${i}`, tags: [], distance: i / 10, transcript_text,
+      }));
+      await page.route("**/api/search/text?*", route => route.fulfill({ json: { results, total: 3 } }));
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`${baseURL}/?q=transcript`, { waitUntil: "networkidle" });
+        await page.locator('[data-pin-key="video:300"] [data-pin-media]').click();
+        const details = page.locator("[data-lightbox-transcript]");
+        await details.waitFor();
+        assert.equal(await details.getAttribute("open"), null, "transcript starts collapsed");
+        const summary = details.locator("summary");
+        for (let step = 0; step < 20 && !(await summary.evaluate(el => el === document.activeElement)); step++) {
+          await page.keyboard.press("Tab");
+        }
+        assert(await summary.evaluate(el => el === document.activeElement), "Tab reaches Transcript inside the focus trap");
+        await page.keyboard.press("Enter");
+        assert.equal(await details.locator("p").innerText(), text);
+        assert.equal(await details.locator("b").count(), 0, "transcript is not HTML");
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        await page.keyboard.press("ArrowRight");
+        await page.locator('[data-lightbox-key="video:301"]').waitFor();
+        assert.equal(await details.getAttribute("open"), null, "next video's transcript starts collapsed");
+        await page.keyboard.press("ArrowRight");
+        await page.locator('[data-lightbox-key="video:302"]').waitFor();
+        assert.equal(await details.count(), 0, "empty transcripts have no disclosure");
+        await page.keyboard.press("Escape");
+      }
+    },
     async delete(page) {
       const deleted = [];
       await page.route("**/api/images/*", async (route) => {
