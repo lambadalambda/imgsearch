@@ -242,6 +242,8 @@
           const response = await searchByImage({
             files: image.files,
             imageIds: image.imageIds,
+            negativeFiles: image.negativeFiles,
+            negativeImageIds: image.negativeImageIds,
             text: image.text,
             textWeight: image.textWeight,
             limit: PAGE_SIZE,
@@ -415,8 +417,10 @@
       >
         {#if $mode.mode === "byimage" && $queryImage}
           <span data-query-image class="inline-flex items-center gap-2 pr-1 mr-1 border-r border-line">
-            <img src={$queryImage.previewUrl} alt="" class="w-7 h-7 rounded-[6px] object-cover border border-line" />
-            <span class="text-ink-2">Similar to {$queryImage.name}</span>
+            {#if $queryImage.previewUrl}
+              <img src={$queryImage.previewUrl} alt="" class="w-7 h-7 rounded-[6px] object-cover border border-line" />
+            {/if}
+            <span class="text-ink-2">Blend: {#if $queryImage.text}"{$queryImage.text}" · {/if}Use {$queryImage.files.length + $queryImage.imageIds.length} · Avoid {$queryImage.negativeFiles.length + $queryImage.negativeImageIds.length}</span>
             <button
               type="button"
               data-query-image-clear

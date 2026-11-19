@@ -391,9 +391,8 @@
         </div>
         {#if moreOpen && !editing}
           <div id="lightbox-more" class="absolute bottom-full inset-x-0 grid grid-cols-2 gap-2 p-3 bg-surface border border-line rounded-t-xl shadow-lg max-h-[40vh] overflow-auto">
-          {#if pin.mediaType !== "video"}
             <button type="button" class="min-h-11 px-3 border border-line-2 rounded-full cursor-pointer" onclick={() => { if (addLibraryReference(pin)) close(); }}>Add to Blend</button>
-          {/if}
+            <button type="button" class="min-h-11 px-3 border border-line-2 rounded-full cursor-pointer" onclick={() => { if (addLibraryReference(pin, "avoid")) close(); }}>Avoid in Blend</button>
           <a
             href={pin.mediaUrl}
             target="_blank"

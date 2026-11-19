@@ -4,8 +4,9 @@
   "version": "1.0.0",
   "description": "Development tooling for imgsearch.",
   "scripts": {
-    "test": "node scripts/ui_smoke_test_atelier.mjs && node scripts/atelier_feed_recovery_test.mjs && node scripts/duplicates_ui_test.mjs && node scripts/atelier_blend_test.mjs && node scripts/atelier_library_blend_test.mjs",
+    "test": "node scripts/ui_smoke_test_atelier.mjs && node scripts/atelier_feed_recovery_test.mjs && node scripts/duplicates_ui_test.mjs && node scripts/atelier_blend_test.mjs && node scripts/atelier_library_blend_test.mjs && node scripts/atelier_avoid_blend_test.mjs",
     "test:library-blend": "node scripts/atelier_library_blend_test.mjs",
+    "test:avoid-blend": "node scripts/atelier_avoid_blend_test.mjs",
     "test:blend": "node scripts/atelier_blend_test.mjs",
     "test:ui": "node scripts/ui_smoke_test_atelier.mjs",
     "test:atelier": "node scripts/ui_smoke_test_atelier.mjs",

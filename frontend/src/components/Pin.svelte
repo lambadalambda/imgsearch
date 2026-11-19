@@ -304,9 +304,10 @@
       >
         {pin.title}
       </h3>
-      {#if pin.mediaType !== "video"}
+      <div class="flex flex-wrap gap-1">
         <button type="button" data-pin-action="blend" class="justify-self-start min-h-11 px-3 rounded-full bg-accent-soft text-accent text-sm font-semibold cursor-pointer" onclick={() => addLibraryReference(pin)}>Add to Blend</button>
-      {/if}
+        <button type="button" data-pin-action="avoid-blend" class="min-h-11 px-3 rounded-full text-muted text-sm cursor-pointer" onclick={() => addLibraryReference(pin, "avoid")}>Avoid in Blend</button>
+      </div>
       {#if pin.summary && pin.summary !== pin.title}
         <p
           data-pin-summary

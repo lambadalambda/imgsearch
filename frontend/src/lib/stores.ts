@@ -1,3 +1,4 @@
+import { validateBlend } from "./blendValidation";
 import { writable, derived, get } from "svelte/store";
 import { hasSearchChrome } from "./searchPresentation";
 import type { Pin, StatsResponse } from "./types";
@@ -100,6 +101,8 @@ export interface QueryImage {
   previewUrl: string;
   files: readonly (File | Blob)[];
   imageIds: readonly number[];
+  negativeFiles: readonly (File | Blob)[];
+  negativeImageIds: readonly number[];
   text: string;
   textWeight: number;
 }
@@ -111,7 +114,10 @@ export function setByImage(file: File | Blob, name = "pasted image"): void {
   setBlend([file], "", 0.5, name);
 }
 
+export type BlendRole = "use" | "avoid";
 export interface BlendReference {
+  role?: BlendRole;
+  mediaType?: Pin["mediaType"];
   file?: File | Blob;
   imageId?: number;
   name: string;
@@ -125,35 +131,64 @@ const emptyBlendDraft = () => ({
 export const blendDraft = writable(emptyBlendDraft());
 export function resetBlendDraft(): void { blendDraft.set(emptyBlendDraft()); }
 
+function libraryReference(pin: Pin, role: BlendRole): BlendReference {
+  return { imageId: pin.imageId, name: pin.title || pin.filename, previewUrl: pin.thumbUrl, mediaType: pin.mediaType, role };
+}
+
 /** Selection edits only the draft, never the submitted query or its identity. */
-export function addLibraryReference(pin: Pin): boolean {
-  if (pin.mediaType === "video") return false;
-  const draft = get(blendDraft);
-  const error = draft.references.some(ref => ref.imageId === pin.imageId)
+export function addLibraryReference(pin: Pin, role: BlendRole = "use"): boolean {
+  let draft = get(blendDraft);
+  const current = get(mode);
+  if (!Number.isSafeInteger(pin.imageId) || pin.imageId <= 0) {
+    const error = pin.mediaType === "video"
+      ? "This video has no indexed frame to use in Blend."
+      : "This item has no indexed image to use in Blend.";
+    blendDraft.set({ ...draft, open: true, error });
+    if (!hasSearchChrome(current.mode)) setLibrary();
+    return false;
+  }
+  if (!draft.open && role === "avoid") {
+    if (current.mode === "search") draft = { ...draft, steering: current.query ?? "" };
+    if (current.mode === "similar" && current.similarTo !== undefined) {
+      const anchor = get(pins).find(item => item.imageId === current.similarTo);
+      draft = { ...draft, references: [anchor ? libraryReference(anchor, "use") :
+        { imageId: current.similarTo, name: `Image ${current.similarTo}`, role: "use" }] };
+    }
+  }
+  const existing = draft.references.find(ref => ref.imageId === pin.imageId);
+  const error = existing && (existing.role ?? "use") === role
     ? "This image is already in Blend."
-    : draft.references.length >= 8 ? "Choose up to 8 reference images." : "";
-  blendDraft.set({ ...draft, open: true, error, references: error ? draft.references : [...draft.references,
-    { imageId: pin.imageId, name: pin.title || pin.filename, previewUrl: pin.thumbUrl }] });
-  if (!hasSearchChrome(get(mode).mode)) setLibrary();
+    : !existing && draft.references.length >= 8 ? "Choose up to 8 reference images." : "";
+  const references = error ? draft.references : existing
+    ? draft.references.map(ref => ref.imageId === pin.imageId ? { ...ref, role } : ref)
+    : [...draft.references, libraryReference(pin, role)];
+  blendDraft.set({ ...draft, open: true, error, references });
+  if (!hasSearchChrome(current.mode)) setLibrary();
   return !error;
 }
 
 export function setBlend(files: readonly (File | Blob)[], text = "", textWeight = 0.5, name?: string,
   libraryReferences: readonly BlendReference[] = []): void {
-  const imageIds = libraryReferences.map(ref => ref.imageId!);
-  const count = files.length + imageIds.length;
-  if (!count || count > 8) throw new Error("Choose 1 to 8 reference images.");
-  if (new Set(imageIds).size !== imageIds.length) throw new Error("This image is already in Blend.");
-  if (files.reduce((sum, file) => sum + file.size, 0) > 64 * 1024 * 1024) throw new Error("Reference images must total 64 MiB or less.");
-  if (!Number.isFinite(textWeight) || textWeight < 0 || textWeight > 1) throw new Error("Text weight must be between 0 and 1.");
+  submitBlend([...files.map(file => ({ file, name: file instanceof File ? file.name : "pasted image" })), ...libraryReferences], text, textWeight, name);
+}
+
+/** Capture a new submitted snapshot only on Apply. */
+export function submitBlend(references: readonly BlendReference[], text = "", textWeight = 0.5, name?: string): void {
+  const use = references.filter(ref => ref.role !== "avoid");
+  const avoid = references.filter(ref => ref.role === "avoid");
+  const files = use.flatMap(ref => ref.file ? [ref.file] : []);
+  const imageIds = use.flatMap(ref => ref.imageId !== undefined ? [ref.imageId] : []);
+  const negativeFiles = avoid.flatMap(ref => ref.file ? [ref.file] : []);
+  const negativeImageIds = avoid.flatMap(ref => ref.imageId !== undefined ? [ref.imageId] : []);
+  validateBlend({ files, imageIds, negativeFiles, negativeImageIds, text, textWeight });
   const previous = get(queryImage);
   if (previous?.file) URL.revokeObjectURL(previous.previewUrl);
   const file = files[0];
   queryImageSeq += 1;
-  queryImage.set({ id: queryImageSeq, file, files: [...files], imageIds, text: text.trim(), textWeight,
-    name: name ?? (count === 1 ? (file instanceof File ? file.name : libraryReferences[0]?.name ?? "pasted image") : `${count} reference images`),
-    previewUrl: file ? URL.createObjectURL(file) : libraryReferences[0].previewUrl ?? "" });
-  blendDraft.set({ references: [...files.map(file => ({ file, name: file instanceof File ? file.name : "pasted image" })), ...libraryReferences],
+  queryImage.set({ id: queryImageSeq, file, files, imageIds, negativeFiles, negativeImageIds, text: text.trim(), textWeight,
+    name: name ?? (references.length === 1 ? references[0].name : `${references.length} reference images`),
+    previewUrl: file ? URL.createObjectURL(file) : use.find(ref => ref.previewUrl)?.previewUrl ?? "" });
+  blendDraft.set({ references: references.map(ref => ({ ...ref })),
     steering: text, textWeight, open: true, error: "", searchValue: get(blendDraft).searchValue });
   mode.set({ mode: "byimage" });
 }

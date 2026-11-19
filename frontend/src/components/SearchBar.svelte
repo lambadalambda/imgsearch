@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { mode, setLibrary, setQuery, setBlend, blendDraft, resetBlendDraft } from "../lib/stores";
+  import { mode, setLibrary, setQuery, submitBlend, blendDraft, resetBlendDraft } from "../lib/stores";
   import Icon from "./Icon.svelte";
 
   let pickerEl: HTMLInputElement;
@@ -53,10 +53,7 @@
   function applyBlend(event?: SubmitEvent) {
     event?.preventDefault();
     try {
-      const references = $blendDraft.references;
-      setBlend(references.flatMap(ref => ref.file ? [ref.file] : []), $blendDraft.steering,
-        $blendDraft.textWeight, undefined, $blendDraft.references.filter(ref => ref.imageId !== undefined));
-      $blendDraft.references = references;
+      submitBlend($blendDraft.references, $blendDraft.steering, $blendDraft.textWeight);
       $blendDraft.error = "";
     } catch (cause) {
       $blendDraft.error = cause instanceof Error ? cause.message : String(cause);
@@ -186,12 +183,18 @@
         <h2 class="text-sm font-semibold">Blend</h2>
         <button type="button" class="min-h-11 px-3 text-sm text-muted cursor-pointer" onclick={() => { resetBlendDraft(); setLibrary(); }}>Cancel Blend</button>
       </div>
-      <p class="text-xs text-muted">1–8 images, up to 64 MiB total. Images share equal weight. Uploaded references are not added to your library.</p>
+      <p class="text-xs text-muted">1–8 references, up to 64 MiB total. Use steers toward a reference. Avoid steers away. Uploaded references are not added to your library.</p>
       <button type="button" class="min-h-11 text-sm text-accent cursor-pointer" onclick={setLibrary}>Browse Library to add more</button>
       <div class="flex flex-wrap gap-2 my-2">
         {#each $blendDraft.references as reference, i}
           <div class="relative">
             <img data-blend-preview src={previews[i]} alt={reference.name} class="w-20 h-20 object-cover rounded-lg border border-line" />
+            {#if reference.mediaType === "video"}<p class="text-xs text-muted">Uses this video frame</p>{/if}
+            <select aria-label={`Reference ${i + 1} role`} value={reference.role ?? "use"}
+              class="w-full min-h-11 mt-1 rounded-lg border border-line bg-bg text-ink"
+              onchange={(event) => { $blendDraft.references = $blendDraft.references.map((ref, index) => index === i ? { ...ref, role: event.currentTarget.value as "use" | "avoid" } : ref); $blendDraft.error = ""; }}>
+              <option value="use">Use</option><option value="avoid">Avoid</option>
+            </select>
             <button type="button" aria-label={`Remove reference ${i + 1}`} class="absolute right-0 top-0 w-11 h-11 rounded-lg bg-surface/90 text-ink cursor-pointer" onclick={() => { $blendDraft.references = $blendDraft.references.filter((_, index) => index !== i); $blendDraft.error = ""; }}>×</button>
           </div>
         {/each}
@@ -202,8 +205,9 @@
       <div class="flex justify-between text-xs text-muted"><span>Images</span><span>Text {Math.round($blendDraft.textWeight * 100)}%</span></div>
       <input id="blend-balance" type="range" min="0" max="1" step="0.05" bind:value={$blendDraft.textWeight} disabled={!$blendDraft.steering.trim()} aria-valuetext={`${Math.round((1 - $blendDraft.textWeight) * 100)}% images, ${Math.round($blendDraft.textWeight * 100)}% text`} class="w-full min-h-11 accent-accent" />
       <p class="text-xs text-muted">{$blendDraft.steering.trim() ? "Balance applies to the image group and text." : "Add text to enable the balance control. Only images are used now."}</p>
+      {#if $blendDraft.references.length && !$blendDraft.references.some(ref => ref.role !== "avoid") && !$blendDraft.steering.trim()}<p class="text-sm text-muted">Add a Use reference or text before applying Blend.</p>{/if}
       <p role="status" class="text-sm text-bad">{$blendDraft.error}</p>
-      <button type="submit" disabled={!$blendDraft.references.length} class="min-h-11 px-4 mt-2 rounded-full bg-accent-soft text-accent font-semibold cursor-pointer disabled:opacity-50">{$mode.mode === "byimage" ? "Apply Blend" : "Search Blend"}</button>
+      <button type="submit" disabled={!$blendDraft.references.length || (!$blendDraft.references.some(ref => ref.role !== "avoid") && !$blendDraft.steering.trim())} class="min-h-11 px-4 mt-2 rounded-full bg-accent-soft text-accent font-semibold cursor-pointer disabled:opacity-50">{$mode.mode === "byimage" ? "Apply Blend" : "Search Blend"}</button>
     </form>
   {/if}
 </div>

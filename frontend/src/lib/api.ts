@@ -1,3 +1,4 @@
+import { validateBlend } from "./blendValidation";
 import type { Collection, CollectionSummary, CollectionItemsPage, ImagesPage, ModelListResult, ProbeResult, ReannotateAllResponse, SearchResponse, SettingsResponse, SettingsUpdateRequest, StatsResponse, TagCloudResponse, UploadBatchResponse, VideosPage, ImageRecord, VideoRecord, DuplicatesResponse, DuplicateConsolidationRequest, DuplicateConsolidationPreview, MediaStatusResponse } from "./types";
 
 class ApiError extends Error {
@@ -125,6 +126,8 @@ export interface ByImageSearchOptions {
   file?: File | Blob;
   files?: readonly (File | Blob)[];
   imageIds?: readonly number[];
+  negativeFiles?: readonly (File | Blob)[];
+  negativeImageIds?: readonly number[];
   text?: string;
   textWeight?: number;
   limit?: number;
@@ -142,12 +145,13 @@ export async function searchByImage(opts: ByImageSearchOptions): Promise<SearchR
   const text = opts.text?.trim() ?? "";
   const weight = opts.textWeight ?? 0.5;
   const imageIds = opts.imageIds ?? [];
-  if (new Set(imageIds).size !== imageIds.length) throw new Error("This image is already in Blend (duplicate ID).");
-  if (files.length + imageIds.length < 1 || files.length + imageIds.length > 8) throw new Error("Choose 1 to 8 reference images.");
-  if (files.reduce((sum, file) => sum + file.size, 0) > 64 * 1024 * 1024) throw new Error("Reference images must total 64 MiB or less.");
-  if (!Number.isFinite(weight) || weight < 0 || weight > 1) throw new Error("Text weight must be between 0 and 1.");
+  const negativeFiles = opts.negativeFiles ?? [];
+  const negativeImageIds = opts.negativeImageIds ?? [];
+  validateBlend({ files, imageIds, negativeFiles, negativeImageIds, text, textWeight: weight });
   for (const file of files) form.append("file", file, file instanceof File ? file.name : "query");
   for (const id of imageIds) form.append("image_id", String(id));
+  for (const file of negativeFiles) form.append("negative_file", file, file instanceof File ? file.name : "query");
+  for (const id of negativeImageIds) form.append("negative_image_id", String(id));
   if (text) {
     form.append("text", text);
     form.append("text_weight", String(weight));

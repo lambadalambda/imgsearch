@@ -25,7 +25,7 @@ await page.route('**/api/**', route => {
     return route.fulfill(searchError ? { status: searchError.status, json: { error: searchError.message } } : { json: { results, total: results.length } });
   }
   if (path === '/api/images') return route.fulfill({ json: { images, total: images.length } });
-  if (path === '/api/videos') return route.fulfill({ json: { videos: [{ ...images[0], image_id: 100, video_id: 100, mime_type: 'video/mp4', preview_path: 'thumbs/video.jpg' }], total: 1 } });
+  if (path === '/api/videos') return route.fulfill({ json: { videos: [{ ...images[0], image_id: 100, video_id: 900, mime_type: 'video/mp4', preview_path: 'thumbs/video.jpg' }], total: 1 } });
   if (path === '/api/duplicates') return route.fulfill({ json: { groups: [{ items: images.slice(0, 3) }], max_distance: 4, scanned: 3, unhashed: 0 } });
   if (path === '/api/collections/1') return route.fulfill({ json: { id: 1, name: 'Test collection' } });
   if (path === '/api/collections/1/items') return route.fulfill({ json: { items: images.map(image => ({ media_type: 'image', image })), total: images.length, item_count: images.length } });
@@ -126,7 +126,12 @@ try {
   }
   const video = page.locator('[data-pin-media-type="video"]');
   await video.waitFor();
-  assert.equal(await video.locator('[data-pin-action="blend"]').count(), 0);
+  assert.equal(await video.locator('[data-pin-action="blend"]').count(), 1);
+  await page.getByRole('button', { name: 'Cancel Blend' }).click();
+  await video.locator('[data-pin-action="blend"]').click();
+  await page.getByText('Uses this video frame', { exact: true }).waitFor();
+  await apply();
+  assert.match(requests.at(-1), /name="image_id"\r\n\r\n100/);
   assert.deepEqual(errors, []);
   console.log(`PASS library Blend selection, mixed multipart, draft retention, history, limits, server errors (${viewport.width}px)`);
 } finally { await page.close(); }
