@@ -124,6 +124,7 @@ export async function searchSimilar(opts: SimilarSearchOptions): Promise<SearchR
 export interface ByImageSearchOptions {
   file?: File | Blob;
   files?: readonly (File | Blob)[];
+  imageIds?: readonly number[];
   text?: string;
   textWeight?: number;
   limit?: number;
@@ -131,7 +132,7 @@ export interface ByImageSearchOptions {
   signal?: AbortSignal;
 }
 
-/** POST a pasted or dropped image; it is embedded server-side and never stored. */
+/** POST references: uploaded files are embedded; library IDs reuse stored vectors. */
 export async function searchByImage(opts: ByImageSearchOptions): Promise<SearchResponse> {
   const params = new URLSearchParams();
   params.set("limit", String(opts.limit ?? 48));
@@ -140,10 +141,13 @@ export async function searchByImage(opts: ByImageSearchOptions): Promise<SearchR
   const files = opts.files ?? (opts.file ? [opts.file] : []);
   const text = opts.text?.trim() ?? "";
   const weight = opts.textWeight ?? 0.5;
-  if (files.length < 1 || files.length > 8) throw new Error("Choose 1 to 8 reference images.");
+  const imageIds = opts.imageIds ?? [];
+  if (new Set(imageIds).size !== imageIds.length) throw new Error("This image is already in Blend (duplicate ID).");
+  if (files.length + imageIds.length < 1 || files.length + imageIds.length > 8) throw new Error("Choose 1 to 8 reference images.");
   if (files.reduce((sum, file) => sum + file.size, 0) > 64 * 1024 * 1024) throw new Error("Reference images must total 64 MiB or less.");
   if (!Number.isFinite(weight) || weight < 0 || weight > 1) throw new Error("Text weight must be between 0 and 1.");
   for (const file of files) form.append("file", file, file instanceof File ? file.name : "query");
+  for (const id of imageIds) form.append("image_id", String(id));
   if (text) {
     form.append("text", text);
     form.append("text_weight", String(weight));

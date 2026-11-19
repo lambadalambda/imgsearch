@@ -1,4 +1,5 @@
 import { writable, derived, get } from "svelte/store";
+import { hasSearchChrome } from "./searchPresentation";
 import type { Pin, StatsResponse } from "./types";
 import { parseSearch, searchFor, type AppMode } from "./urlState";
 
@@ -91,13 +92,14 @@ export function setDuplicates(): void {
   mode.set({ mode: "duplicates" });
 }
 
-/** The pasted or dropped picture behind a "similar to image" search. */
+/** Latest submitted image search, independent of unsent draft edits. */
 export interface QueryImage {
   id: number;
-  file: File | Blob;
+  file?: File | Blob;
   name: string;
   previewUrl: string;
   files: readonly (File | Blob)[];
+  imageIds: readonly number[];
   text: string;
   textWeight: number;
 }
@@ -109,24 +111,58 @@ export function setByImage(file: File | Blob, name = "pasted image"): void {
   setBlend([file], "", 0.5, name);
 }
 
-export function setBlend(files: readonly (File | Blob)[], text = "", textWeight = 0.5, name?: string): void {
-  if (!files.length || files.length > 8) throw new Error("Choose 1 to 8 reference images.");
+export interface BlendReference {
+  file?: File | Blob;
+  imageId?: number;
+  name: string;
+  previewUrl?: string;
+}
+
+const emptyBlendDraft = () => ({
+  references: [] as BlendReference[], steering: "", textWeight: 0.5, open: false, error: "",
+  searchValue: get(mode).mode === "search" ? get(mode).query ?? "" : "",
+});
+export const blendDraft = writable(emptyBlendDraft());
+export function resetBlendDraft(): void { blendDraft.set(emptyBlendDraft()); }
+
+/** Selection edits only the draft, never the submitted query or its identity. */
+export function addLibraryReference(pin: Pin): boolean {
+  if (pin.mediaType === "video") return false;
+  const draft = get(blendDraft);
+  const error = draft.references.some(ref => ref.imageId === pin.imageId)
+    ? "This image is already in Blend."
+    : draft.references.length >= 8 ? "Choose up to 8 reference images." : "";
+  blendDraft.set({ ...draft, open: true, error, references: error ? draft.references : [...draft.references,
+    { imageId: pin.imageId, name: pin.title || pin.filename, previewUrl: pin.thumbUrl }] });
+  if (!hasSearchChrome(get(mode).mode)) setLibrary();
+  return !error;
+}
+
+export function setBlend(files: readonly (File | Blob)[], text = "", textWeight = 0.5, name?: string,
+  libraryReferences: readonly BlendReference[] = []): void {
+  const imageIds = libraryReferences.map(ref => ref.imageId!);
+  const count = files.length + imageIds.length;
+  if (!count || count > 8) throw new Error("Choose 1 to 8 reference images.");
+  if (new Set(imageIds).size !== imageIds.length) throw new Error("This image is already in Blend.");
   if (files.reduce((sum, file) => sum + file.size, 0) > 64 * 1024 * 1024) throw new Error("Reference images must total 64 MiB or less.");
   if (!Number.isFinite(textWeight) || textWeight < 0 || textWeight > 1) throw new Error("Text weight must be between 0 and 1.");
   const previous = get(queryImage);
-  if (previous) URL.revokeObjectURL(previous.previewUrl);
+  if (previous?.file) URL.revokeObjectURL(previous.previewUrl);
   const file = files[0];
   queryImageSeq += 1;
-  queryImage.set({ id: queryImageSeq, file, files: [...files], text: text.trim(), textWeight,
-    name: name ?? (files.length === 1 && file instanceof File ? file.name : `${files.length} reference images`),
-    previewUrl: URL.createObjectURL(file) });
+  queryImage.set({ id: queryImageSeq, file, files: [...files], imageIds, text: text.trim(), textWeight,
+    name: name ?? (count === 1 ? (file instanceof File ? file.name : libraryReferences[0]?.name ?? "pasted image") : `${count} reference images`),
+    previewUrl: file ? URL.createObjectURL(file) : libraryReferences[0].previewUrl ?? "" });
+  blendDraft.set({ references: [...files.map(file => ({ file, name: file instanceof File ? file.name : "pasted image" })), ...libraryReferences],
+    steering: text, textWeight, open: true, error: "", searchValue: get(blendDraft).searchValue });
   mode.set({ mode: "byimage" });
 }
 
 export function clearQueryImage(): void {
   const previous = get(queryImage);
-  if (previous) URL.revokeObjectURL(previous.previewUrl);
+  if (previous?.file) URL.revokeObjectURL(previous.previewUrl);
   queryImage.set(null);
+  resetBlendDraft();
 }
 
 export function setSettings(): void {

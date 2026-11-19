@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { searchByImage } from "./api";
+import { ApiError, searchByImage } from "./api";
+import { requestErrorMessage } from "./requestError";
 
 describe("Blend request", () => {
   it("sends repeated files and trimmed steering with group balance", async () => {
@@ -32,4 +33,33 @@ describe("Blend request", () => {
       await expect(searchByImage({ file, text: "blue", textWeight })).rejects.toThrow(/between 0 and 1/);
     }
   });
+});
+
+
+describe("Library Blend request", () => {
+  it("sends library IDs without files and supports mixed references", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response('{"results":[]}'));
+    try {
+      await searchByImage({ imageIds: [12, 34] });
+      let body = fetchMock.mock.calls[0][1]!.body as FormData;
+      expect(body.getAll("image_id")).toEqual(["12", "34"]);
+      expect(body.getAll("file")).toEqual([]);
+      await searchByImage({ imageIds: [12], file: new File(["x"], "x.png") });
+      body = fetchMock.mock.calls[1][1]!.body as FormData;
+      expect(body.getAll("image_id")).toEqual(["12"]);
+      expect(body.getAll("file")).toHaveLength(1);
+    } finally { fetchMock.mockRestore(); }
+  });
+  it("rejects duplicate IDs and combined counts above eight", async () => {
+    await expect(searchByImage({ imageIds: [12, 12] })).rejects.toThrow(/already|duplicate/i);
+    await expect(searchByImage({ imageIds: [1,2,3,4,5,6,7,8], file: new Blob() })).rejects.toThrow(/1 to 8/);
+  });
+});
+
+it("shows actionable library reference errors only for image search", () => {
+  for (const status of [404, 409]) {
+    const error = new ApiError(status, "Reference image is unavailable. Choose another image.");
+    expect(requestErrorMessage(error, true)).toBe(error.message);
+    expect(requestErrorMessage(error)).not.toBe(error.message);
+  }
 });

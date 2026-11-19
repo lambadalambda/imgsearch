@@ -2,7 +2,7 @@
   import type { Pin } from "../lib/types";
   import { relativeMatchLabel } from "../lib/searchPresentation";
   import { fallbackToOriginal, formatDuration, tagTone } from "../lib/utils";
-  import { setSimilar, setTagSearch, lightboxPin, openFeed, openCollectionPicker } from "../lib/stores";
+  import { addLibraryReference, setSimilar, setTagSearch, lightboxPin, openFeed, openCollectionPicker } from "../lib/stores";
   import { createMediaActions } from "../lib/mediaActions";
   import ConfirmDialog from "./ConfirmDialog.svelte";
 
@@ -304,6 +304,9 @@
       >
         {pin.title}
       </h3>
+      {#if pin.mediaType !== "video"}
+        <button type="button" data-pin-action="blend" class="justify-self-start min-h-11 px-3 rounded-full bg-accent-soft text-accent text-sm font-semibold cursor-pointer" onclick={() => addLibraryReference(pin)}>Add to Blend</button>
+      {/if}
       {#if pin.summary && pin.summary !== pin.title}
         <p
           data-pin-summary

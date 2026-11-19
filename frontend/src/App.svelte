@@ -241,6 +241,7 @@
         } else if (state.mode === "byimage" && image) {
           const response = await searchByImage({
             files: image.files,
+            imageIds: image.imageIds,
             text: image.text,
             textWeight: image.textWeight,
             limit: PAGE_SIZE,
@@ -342,7 +343,7 @@
         loadedResultsScope = dataKey;
         if (state.mode === "collection") loadedCollectionScope = detailScope;
         failedRequest = { scope: dataKey, appending };
-        resultsMeta.set({ total: appending ? get(resultsMeta).total : 0, loading: false, error: requestErrorMessage(err) });
+        resultsMeta.set({ total: appending ? get(resultsMeta).total : 0, loading: false, error: requestErrorMessage(err, state.mode === "byimage") });
         if (!appending) {
           pins.set([]);
           currentOffset = 0;

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import type { Pin } from "../lib/types";
-  import { lightboxPin, pins, collectionPickerTarget, openCollectionPicker, setSimilar, setTagSearch } from "../lib/stores";
+  import { addLibraryReference, blendDraft, lightboxPin, pins, collectionPickerTarget, openCollectionPicker, setSimilar, setTagSearch } from "../lib/stores";
   import { formatDuration } from "../lib/utils";
   import { relativeMatchLabel } from "../lib/searchPresentation";
   import { focusTrap } from "../lib/focus";
@@ -391,6 +391,9 @@
         </div>
         {#if moreOpen && !editing}
           <div id="lightbox-more" class="absolute bottom-full inset-x-0 grid grid-cols-2 gap-2 p-3 bg-surface border border-line rounded-t-xl shadow-lg max-h-[40vh] overflow-auto">
+          {#if pin.mediaType !== "video"}
+            <button type="button" class="min-h-11 px-3 border border-line-2 rounded-full cursor-pointer" onclick={() => { if (addLibraryReference(pin)) close(); }}>Add to Blend</button>
+          {/if}
           <a
             href={pin.mediaUrl}
             target="_blank"
@@ -427,6 +430,9 @@
             Delete…
           </button>
           </div>
+        {/if}
+        {#if $blendDraft.error}
+          <p role="status" class="text-sm text-bad">{$blendDraft.error}</p>
         {/if}
         {#if $actionError}
           <p role="alert" class="mt-3 mb-0 px-3 py-2 rounded-[10px] bg-bad/10 text-bad text-[13px]">
