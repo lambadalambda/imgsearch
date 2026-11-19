@@ -188,3 +188,4 @@
 - [x] [Align browser smoke fixtures with random-library ordering](issues/align-browser-smoke-fixtures-with-random-library-order.md)
 - [x] [Ignore Feed touch gestures from chrome controls](issues/064-ignore-feed-touch-gestures-from-chrome.md)
 - [x] [Blend reference images and text in search](issues/blend-reference-images-and-text-in-search.md)
+- [x] [Use library images as Blend references](issues/use-library-images-as-blend-references.md)
