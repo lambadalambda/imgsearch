@@ -22,7 +22,7 @@ import (
 const MaxQueryImageBytes int64 = 64 << 20
 
 // handleByImageSearch blends one to eight uploaded files or stored image IDs
-// with optional text. Results use the "similar" shape.
+// with optional text and negative references. Results use the "similar" shape.
 func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	if r.Method != http.MethodPost {
@@ -53,8 +53,15 @@ func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	files := r.MultipartForm.File["file"]
 	ids := r.MultipartForm.Value["image_id"]
-	if count := len(files) + len(ids); count < 1 || count > 8 {
-		httputil.WriteJSONError(w, http.StatusBadRequest, "send one to eight files or image_id references")
+	negativeFiles := r.MultipartForm.File["negative_file"]
+	negativeIDs := r.MultipartForm.Value["negative_image_id"]
+	text := strings.TrimSpace(r.PostForm.Get("text"))
+	if count := len(files) + len(ids) + len(negativeFiles) + len(negativeIDs); count < 1 || count > 8 {
+		httputil.WriteJSONError(w, http.StatusBadRequest, "send one to eight positive or negative files or image_id references")
+		return
+	}
+	if len(files)+len(ids) == 0 && text == "" {
+		httputil.WriteJSONError(w, http.StatusBadRequest, "send a positive image reference or nonblank text")
 		return
 	}
 	var total int64
@@ -84,7 +91,7 @@ func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	imageIDs := make([]int64, 0, len(ids))
 	seen := make(map[int64]bool, len(ids))
-	for _, raw := range ids {
+	for _, raw := range append(append([]string(nil), ids...), negativeIDs...) {
 		id, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || id <= 0 {
 			httputil.WriteJSONError(w, http.StatusBadRequest, "image_id must be a positive integer")
@@ -97,8 +104,9 @@ func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 		seen[id] = true
 		imageIDs = append(imageIDs, id)
 	}
-	stored := make([][]float32, 0, len(imageIDs))
-	for _, id := range imageIDs {
+	var stored, negativeStored [][]float32
+	var excluded []SearchResult
+	for i, id := range imageIDs {
 		anchor, err := h.similarSearchAnchor(r.Context(), id, includeNSFW)
 		if err != nil {
 			httputil.WriteJSONError(w, http.StatusInternalServerError, "reference enrich failed")
@@ -117,10 +125,21 @@ func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteJSONError(w, http.StatusInternalServerError, "reference embedding load failed")
 			return
 		}
-		stored = append(stored, vec)
+		if i < len(ids) {
+			stored = append(stored, vec)
+		} else {
+			negativeStored = append(negativeStored, vec)
+			excluded = append(excluded, *anchor)
+		}
 	}
-	text := strings.TrimSpace(r.PostForm.Get("text"))
 	vec, err := h.embedImageQuery(r.Context(), files, stored, text, textWeight)
+	if err == nil && len(negativeFiles)+len(negativeIDs) > 0 {
+		var negative []float32
+		negative, err = h.embedImageQuery(r.Context(), negativeFiles, negativeStored, "", 0)
+		if err == nil {
+			vec, err = subtractNegativeImageQuery(vec, negative)
+		}
+	}
 	if err != nil {
 		if errors.Is(err, errUnsupportedQueryImage) {
 			httputil.WriteJSONError(w, http.StatusBadRequest, "unsupported image format")
@@ -137,6 +156,16 @@ func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 			searchLimit = 200
 		}
 	}
+	if len(excluded) > 0 {
+		// Video references can remove many frame hits, not just one candidate.
+		searchLimit += len(excluded)
+		for _, reference := range excluded {
+			if reference.MediaType == "video" {
+				searchLimit += reference.FrameCount
+			}
+		}
+		searchLimit = min(searchLimit, 200)
+	}
 	indexDebug := vectorindex.SearchDebug{}
 	searchCtx := vectorindex.WithSearchDebug(r.Context(), &indexDebug)
 	hits, err := h.Index.Search(searchCtx, h.ModelID, vec, searchLimit)
@@ -148,6 +177,9 @@ func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httputil.WriteJSONError(w, http.StatusInternalServerError, "result enrich failed")
 		return
+	}
+	for _, reference := range excluded {
+		results = filterSimilarSearchAnchor(results, reference.ImageID, &reference)
 	}
 	if len(results) > limit {
 		results = results[:limit]
@@ -199,8 +231,10 @@ func (h *Handler) embedImageQuery(ctx context.Context, files []*multipart.FileHe
 	if len(vectors) == 1 && text == "" {
 		return vectors[0], nil
 	}
-	if err := normalizeImageQueryVector(group); err != nil {
-		return nil, err
+	if len(vectors) > 0 || text == "" {
+		if err := normalizeImageQueryVector(group); err != nil {
+			return nil, err
+		}
 	}
 	if text != "" {
 		vec, err := h.Embedder.EmbedText(ctx, text)
@@ -214,6 +248,10 @@ func (h *Handler) embedImageQuery(ctx context.Context, files []*multipart.FileHe
 		if err != nil {
 			return nil, err
 		}
+		if len(vectors) == 0 {
+			group = make([]float64, len(unit))
+			textWeight = 1
+		}
 		if len(unit) != len(group) {
 			return nil, errors.New("image and text embedding dimensions differ")
 		}
@@ -226,6 +264,33 @@ func (h *Handler) embedImageQuery(ctx context.Context, files []*multipart.FileHe
 	}
 	result := make([]float32, len(group))
 	for i, value := range group {
+		result[i] = float32(value)
+	}
+	return result, nil
+}
+
+// subtractNegativeImageQuery applies a unit negative group to a unit positive query.
+func subtractNegativeImageQuery(positive, negative []float32) ([]float32, error) {
+	query, err := normalizedImageQueryVector(positive)
+	if err != nil {
+		return nil, err
+	}
+	avoided, err := normalizedImageQueryVector(negative)
+	if err != nil {
+		return nil, err
+	}
+	if len(query) != len(avoided) {
+		return nil, errors.New("positive and negative embedding dimensions differ")
+	}
+	// APPROXIMATION: fixed 0.5 negative weight; what strength works best for this model/library remains an open calibration question.
+	for i := range query {
+		query[i] -= 0.5 * avoided[i]
+	}
+	if err := normalizeImageQueryVector(query); err != nil {
+		return nil, err
+	}
+	result := make([]float32, len(query))
+	for i, value := range query {
 		result[i] = float32(value)
 	}
 	return result, nil
