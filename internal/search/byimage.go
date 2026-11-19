@@ -1,13 +1,16 @@
 package search
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,13 +18,11 @@ import (
 	"imgsearch/internal/vectorindex"
 )
 
-// MaxQueryImageBytes bounds a search-by-image upload; it matches the default
-// per-file image upload limit.
+// MaxQueryImageBytes bounds the combined image bytes in a query upload.
 const MaxQueryImageBytes int64 = 64 << 20
 
-// handleByImageSearch answers POST /api/search/by-image: a multipart "file"
-// (JPEG, PNG, WEBP, AVIF) is embedded in-process without being stored, and
-// the nearest library items come back in the "similar" result shape.
+// handleByImageSearch embeds one to eight multipart "file" images with optional
+// text, without storing them in the library. Results use the "similar" shape.
 func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	if r.Method != http.MethodPost {
@@ -35,7 +36,12 @@ func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 	includeNSFW := httputil.ParseIncludeNSFWQuery(r)
 	limit := httputil.ParseLimitQuery(r, 20)
 
-	r.Body = http.MaxBytesReader(w, r.Body, MaxQueryImageBytes+1<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, MaxQueryImageBytes+(1<<20))
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
@@ -45,34 +51,43 @@ func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONError(w, http.StatusBadRequest, "invalid multipart upload")
 		return
 	}
-	defer func() {
-		if r.MultipartForm != nil {
-			_ = r.MultipartForm.RemoveAll()
-		}
-	}()
 	files := r.MultipartForm.File["file"]
-	if len(files) != 1 {
-		httputil.WriteJSONError(w, http.StatusBadRequest, "send exactly one file")
+	if len(files) < 1 || len(files) > 8 {
+		httputil.WriteJSONError(w, http.StatusBadRequest, "send one to eight files")
 		return
 	}
-	if files[0].Size > MaxQueryImageBytes {
-		httputil.WriteJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("query image exceeds the %d MiB limit", MaxQueryImageBytes>>20))
+	var total int64
+	for _, headers := range r.MultipartForm.File {
+		for _, file := range headers {
+			total += file.Size
+		}
+	}
+	if total > MaxQueryImageBytes {
+		httputil.WriteJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("query images exceed the %d MiB limit", MaxQueryImageBytes>>20))
 		return
 	}
 
-	queryPath, err := h.spoolQueryImage(files[0])
+	// APPROXIMATION: equal text/image group weight is a neutral default; best balance for this embedding model/library is not yet calibrated.
+	textWeight := 0.5
+	if weights, ok := r.MultipartForm.Value["text_weight"]; ok {
+		var err error
+		if len(weights) != 1 {
+			httputil.WriteJSONError(w, http.StatusBadRequest, "invalid text_weight")
+			return
+		}
+		textWeight, err = strconv.ParseFloat(weights[0], 64)
+		if err != nil || math.IsNaN(textWeight) || math.IsInf(textWeight, 0) || textWeight < 0 || textWeight > 1 {
+			httputil.WriteJSONError(w, http.StatusBadRequest, "text_weight must be a finite number from 0 to 1")
+			return
+		}
+	}
+	text := strings.TrimSpace(r.PostForm.Get("text"))
+	vec, err := h.embedImageQuery(r.Context(), files, text, textWeight)
 	if err != nil {
 		if errors.Is(err, errUnsupportedQueryImage) {
 			httputil.WriteJSONError(w, http.StatusBadRequest, "unsupported image format")
 			return
 		}
-		httputil.WriteJSONError(w, http.StatusInternalServerError, "could not read query image")
-		return
-	}
-	defer func() { _ = os.Remove(queryPath) }()
-
-	vec, err := h.Embedder.EmbedImage(r.Context(), queryPath)
-	if err != nil || len(vec) == 0 {
 		httputil.WriteJSONError(w, http.StatusInternalServerError, "query embedding failed")
 		return
 	}
@@ -100,6 +115,106 @@ func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 		results = results[:limit]
 	}
 	httputil.WriteJSON(w, http.StatusOK, SearchResponse{Results: results, Total: int64(len(results)), Debug: buildSearchDebugResponse(start, indexDebug)})
+}
+
+// embedImageQuery keeps the single-image/no-text vector unchanged for existing
+// callers. Blends give each image equal influence, independent of its norm.
+func (h *Handler) embedImageQuery(ctx context.Context, files []*multipart.FileHeader, text string, textWeight float64) ([]float32, error) {
+	var group []float64
+	var single []float32
+	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		path, err := h.spoolQueryImage(file)
+		if err != nil {
+			return nil, err
+		}
+		defer os.Remove(path)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		vec, err := h.Embedder.EmbedImage(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		unit, err := normalizedImageQueryVector(vec)
+		if err != nil {
+			return nil, err
+		}
+		if group == nil {
+			group = make([]float64, len(unit))
+		}
+		if len(unit) != len(group) {
+			return nil, errors.New("image embedding dimensions differ")
+		}
+		for i, value := range unit {
+			group[i] += value / float64(len(files))
+		}
+		single = vec
+	}
+	if len(files) == 1 && text == "" {
+		return single, nil
+	}
+	if err := normalizeImageQueryVector(group); err != nil {
+		return nil, err
+	}
+	if text != "" {
+		vec, err := h.Embedder.EmbedText(ctx, text)
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		unit, err := normalizedImageQueryVector(vec)
+		if err != nil {
+			return nil, err
+		}
+		if len(unit) != len(group) {
+			return nil, errors.New("image and text embedding dimensions differ")
+		}
+		for i := range group {
+			group[i] = group[i]*(1-textWeight) + unit[i]*textWeight
+		}
+		if err := normalizeImageQueryVector(group); err != nil {
+			return nil, err
+		}
+	}
+	result := make([]float32, len(group))
+	for i, value := range group {
+		result[i] = float32(value)
+	}
+	return result, nil
+}
+
+func normalizedImageQueryVector(vec []float32) ([]float64, error) {
+	unit := make([]float64, len(vec))
+	for i, value := range vec {
+		unit[i] = float64(value)
+	}
+	if err := normalizeImageQueryVector(unit); err != nil {
+		return nil, err
+	}
+	return unit, nil
+}
+
+func normalizeImageQueryVector(vec []float64) error {
+	var squaredNorm float64
+	for _, value := range vec {
+		squaredNorm += value * value
+	}
+	if squaredNorm == 0 || math.IsNaN(squaredNorm) || math.IsInf(squaredNorm, 0) {
+		return errors.New("embedding must be finite and nonzero")
+	}
+	norm := math.Sqrt(squaredNorm)
+	for i := range vec {
+		vec[i] /= norm
+	}
+	return nil
 }
 
 var errUnsupportedQueryImage = errors.New("unsupported query image")
