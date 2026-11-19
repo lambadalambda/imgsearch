@@ -11,6 +11,7 @@ The first cut of the Atelier SPA covers:
 
 - Library browse (paginated with `/api/images`)
 - Text search via `/api/search/text` synced to `?q=` in the URL
+- [Blend search](blend-search.md): multiple reference images plus optional steering text through `/api/search/by-image`, with an Images/Text balance control.
 - Find similar via `/api/search/similar` synced to `?similar=:image_id`
 - Top-tags collection chips populated from `/api/search/tag-cloud`
 - Live counts in the search-bar pills via `/api/stats`

@@ -3,6 +3,7 @@
 All notable changes to this project are tracked in this file.
 
 ## Unreleased
+- feat(search): blend up to eight reference images with optional steering text and an Images/Text balance control. Query images remain temporary; no library reindexing is needed.
 - refactor(dev): share native serve and test/benchmark command presets, with argument checks for defaults and overrides.
 - fix(storage): remove deleted media from the library but retain original, frame and thumbnail files. This prevents deletion from unlinking a concurrent re-upload. Files are not automatically reclaimed.
 - fix(annotation): reject empty and error-only model output, including native retry output, without replacing stored annotations or manual edits.

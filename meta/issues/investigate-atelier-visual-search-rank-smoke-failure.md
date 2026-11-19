@@ -24,3 +24,5 @@ No frontend or browser smoke-test files changed in the importer work. A final `m
 
 - Kept separate from the importer to avoid unrelated UI changes.
 - See the earlier [result-rank issue](065-preserve-result-rank-across-masonry-rows.md).
+
+- Recurred during Blend search verification: expected top-row ranks 95/91/90/86, got 86/95/91/90. A complete `mise run test:ui` rerun passed without rank implementation or assertion changes. The intermittent cause remains open.
