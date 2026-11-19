@@ -3,6 +3,7 @@
 All notable changes to this project are tracked in this file.
 
 ## Unreleased
+- feat(search): add Avoid references to Blend, with Use/Avoid controls for uploads and library results. Keep the current search basis when adding unwanted results, exclude explicitly avoided library media, and support video references through the displayed frame.
 - feat(search): add existing library images to Blend from cards and the Lightbox, mix them with external files, and keep draft references and steering while browsing. Library references reuse stored embeddings without re-uploading originals.
 - feat(video): show stored transcript text in a collapsible Transcript section in the Lightbox. The section starts closed for each video and is hidden when text is empty.
 - feat(search): blend up to eight reference images with optional steering text and an Images/Text balance control. Query images remain temporary; no library reindexing is needed.
