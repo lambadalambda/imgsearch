@@ -133,7 +133,7 @@ func (e *blendEmbedder) EmbedText(ctx context.Context, text string) ([]float32, 
 	return e.fakeEmbedder.EmbedText(ctx, text)
 }
 
-func blendRequest(t *testing.T, images [][]byte, fields map[string]string) *http.Request {
+func blendRequest(t *testing.T, images [][]byte, fields map[string]string, ids ...string) *http.Request {
 	t.Helper()
 	body := &bytes.Buffer{}
 	mw := multipart.NewWriter(body)
@@ -143,6 +143,11 @@ func blendRequest(t *testing.T, images [][]byte, fields map[string]string) *http
 			t.Fatal(err)
 		}
 		if _, err := part.Write(image); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range ids {
+		if err := mw.WriteField("image_id", id); err != nil {
 			t.Fatal(err)
 		}
 	}

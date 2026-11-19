@@ -21,8 +21,8 @@ import (
 // MaxQueryImageBytes bounds the combined image bytes in a query upload.
 const MaxQueryImageBytes int64 = 64 << 20
 
-// handleByImageSearch embeds one to eight multipart "file" images with optional
-// text, without storing them in the library. Results use the "similar" shape.
+// handleByImageSearch blends one to eight uploaded files or stored image IDs
+// with optional text. Results use the "similar" shape.
 func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	if r.Method != http.MethodPost {
@@ -52,8 +52,9 @@ func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	files := r.MultipartForm.File["file"]
-	if len(files) < 1 || len(files) > 8 {
-		httputil.WriteJSONError(w, http.StatusBadRequest, "send one to eight files")
+	ids := r.MultipartForm.Value["image_id"]
+	if count := len(files) + len(ids); count < 1 || count > 8 {
+		httputil.WriteJSONError(w, http.StatusBadRequest, "send one to eight files or image_id references")
 		return
 	}
 	var total int64
@@ -81,8 +82,45 @@ func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	imageIDs := make([]int64, 0, len(ids))
+	seen := make(map[int64]bool, len(ids))
+	for _, raw := range ids {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			httputil.WriteJSONError(w, http.StatusBadRequest, "image_id must be a positive integer")
+			return
+		}
+		if seen[id] {
+			httputil.WriteJSONError(w, http.StatusBadRequest, "duplicate image_id")
+			return
+		}
+		seen[id] = true
+		imageIDs = append(imageIDs, id)
+	}
+	stored := make([][]float32, 0, len(imageIDs))
+	for _, id := range imageIDs {
+		anchor, err := h.similarSearchAnchor(r.Context(), id, includeNSFW)
+		if err != nil {
+			httputil.WriteJSONError(w, http.StatusInternalServerError, "reference enrich failed")
+			return
+		}
+		if anchor == nil {
+			httputil.WriteJSONError(w, http.StatusNotFound, "image reference not found")
+			return
+		}
+		vec, err := h.loadImageEmbeddingVector(r.Context(), id)
+		if errors.Is(err, vectorindex.ErrNotFound) {
+			httputil.WriteJSONError(w, http.StatusConflict, fmt.Sprintf("image %d has no embedding for the active model; index it with the active model before using it in a blend", id))
+			return
+		}
+		if err != nil {
+			httputil.WriteJSONError(w, http.StatusInternalServerError, "reference embedding load failed")
+			return
+		}
+		stored = append(stored, vec)
+	}
 	text := strings.TrimSpace(r.PostForm.Get("text"))
-	vec, err := h.embedImageQuery(r.Context(), files, text, textWeight)
+	vec, err := h.embedImageQuery(r.Context(), files, stored, text, textWeight)
 	if err != nil {
 		if errors.Is(err, errUnsupportedQueryImage) {
 			httputil.WriteJSONError(w, http.StatusBadRequest, "unsupported image format")
@@ -119,9 +157,9 @@ func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 
 // embedImageQuery keeps the single-image/no-text vector unchanged for existing
 // callers. Blends give each image equal influence, independent of its norm.
-func (h *Handler) embedImageQuery(ctx context.Context, files []*multipart.FileHeader, text string, textWeight float64) ([]float32, error) {
+func (h *Handler) embedImageQuery(ctx context.Context, files []*multipart.FileHeader, stored [][]float32, text string, textWeight float64) ([]float32, error) {
 	var group []float64
-	var single []float32
+	vectors := stored
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -141,6 +179,9 @@ func (h *Handler) embedImageQuery(ctx context.Context, files []*multipart.FileHe
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		vectors = append(vectors, vec)
+	}
+	for _, vec := range vectors {
 		unit, err := normalizedImageQueryVector(vec)
 		if err != nil {
 			return nil, err
@@ -152,12 +193,11 @@ func (h *Handler) embedImageQuery(ctx context.Context, files []*multipart.FileHe
 			return nil, errors.New("image embedding dimensions differ")
 		}
 		for i, value := range unit {
-			group[i] += value / float64(len(files))
+			group[i] += value / float64(len(vectors))
 		}
-		single = vec
 	}
-	if len(files) == 1 && text == "" {
-		return single, nil
+	if len(vectors) == 1 && text == "" {
+		return vectors[0], nil
 	}
 	if err := normalizeImageQueryVector(group); err != nil {
 		return nil, err
