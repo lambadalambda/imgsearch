@@ -105,12 +105,18 @@
   .preview .playbtn { position: absolute; width: 56px; height: 56px; border-radius: 50%; background: #fffd; color: #000; display: grid; place-items: center; }
   .meta { padding: 14px 16px 20px; }
   .meta h2 { font-size: 17px; line-height: 1.25; margin: 0 0 6px; }
-  .meta p { margin: 0 0 12px; color: var(--muted); }
+  .meta p { margin: 0 0 12px; font-weight: 500; }
   .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
   .acts button { height: 36px; border-radius: 9px; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; }
   .acts button:hover { border-color: var(--ink); }
   .acts .u:hover, .acts .u.on { background: var(--use); border-color: var(--use); color: #fff; }
   .acts .a:hover, .acts .a.on { background: var(--avoid); border-color: var(--avoid); color: #fff; }
+  .desc { margin-bottom: 14px; }
+  .desc h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 4px; font-weight: 600; }
+  .desc div { line-height: 1.55; }
+  .desc.clamp div { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .desc .link { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  mark { background: #ffe9a8; color: inherit; border-radius: 2px; padding: 0 1px; }
   .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 16px; }
   .chips button { padding: 3px 9px; border-radius: 99px; background: var(--bg); font-size: 12px; }
   .chips button:hover { background: var(--accent-soft); color: var(--accent); }
@@ -198,9 +204,10 @@
 </nav>
 
 <script src="catalog.js"></script>
+<script src="descriptions.js"></script>
 <script src="lib.js"></script>
 <script>
-const { run, similar, byId, pct, icon, esc, justify, topTags, totals } = IMG;
+const { run, similar, words, byId, pct, icon, esc, justify, topTags, totals } = IMG;
 const $ = (s) => document.querySelector(s);
 const SORTS = ["Random", "Recently added", "Date taken"];
 const blank = () => ({ text: "", use: [], avoid: [], tag: "", balance: 0.5 });
@@ -214,6 +221,12 @@ const view = { media: "all", sort: 0, size: 210 };
 // The panel has its own path: opening a similar item there does not change the grid.
 let path = [];
 let at = -1;
+// Descriptions are long. The panel shows four lines and remembers if you opened the full text.
+let descOpen = false;
+const hilite = (text) => {
+  const q = words(applied().text);
+  return q.length ? esc(text).replace(new RegExp(`\\b(${q.join("|")})\\b`, "gi"), "<mark>$1</mark>") : esc(text);
+};
 const applied = () => history[step];
 const focus = () => path[at];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -338,13 +351,14 @@ function renderInspector() {
           <button data-mock>${icon("save", 16)}Save</button>
           ${it.kind === "video" ? `<button data-mock>${icon("play", 16)}Start feed</button>` : `<button data-mock>${icon("edit", 16)}Edit</button>`}
         </div>
+        <div class="desc ${descOpen ? "" : "clamp"}"><h3>Description</h3><div>${hilite(it.desc)}</div><button class="link" data-act="desc" aria-expanded="${descOpen}">${descOpen ? "Show less" : "Show all"}</button></div>
         <div class="chips">${it.tags.map((t) => `<button data-tag="${esc(t)}">${esc(t)}</button>`).join("")}</div>
         <div class="sec"><h3>Similar items</h3><button class="link" data-only>Show all in grid</button></div>
         <div class="near">${near.map(({ item, w, h }) => `<button data-near="${item.id}" style="width:${w}px;height:${h}px" title="${esc(item.title)}"><img src="${item.src}" alt="${esc(item.title)}" loading="lazy"></button>`).join("")}</div>
         <details><summary>File details</summary><dl><dt>Type</dt><dd>${it.kind === "video" ? `Video · ${it.dur}` : "Image"}</dd><dt>Size</dt><dd>${it.w} × ${it.h} · ${it.size}</dd><dt>Added</dt><dd>${it.added}</dd><dt>Annotation</dt><dd>Complete</dd></dl></details>
       </div>
     </div>
-    <footer><span><kbd>←</kbd><kbd>→</kbd>grid</span><span><kbd>+</kbd><kbd>−</kbd>more / less</span><span><kbd>S</kbd>similar</span><span><kbd>Space</kbd>full</span><span><kbd>Esc</kbd>close</span></footer>`;
+    <footer><span><kbd>←</kbd><kbd>→</kbd>grid</span><span><kbd>+</kbd><kbd>−</kbd>more / less</span><span><kbd>D</kbd>description</span><span><kbd>S</kbd>similar</span><span><kbd>Esc</kbd>close</span></footer>`;
   renderMarks();
   document.querySelector(`.tile[data-id="${it.id}"]`)?.scrollIntoView({ block: "nearest" });
   document.querySelector(".path [aria-current=true]")?.scrollIntoView({ inline: "nearest", block: "nearest" });
@@ -390,6 +404,7 @@ document.addEventListener("click", (e) => {
   else if (b.dataset.tag) { draft = { ...blank(), tag: b.dataset.tag }; $("#q").value = ""; closePanel(); apply(); }
   else if (b.dataset.act === "close") closePanel();
   else if (b.dataset.act === "full") toggleFull();
+  else if (b.dataset.act === "desc") { descOpen = !descOpen; const top = $("#insp .body").scrollTop; renderInspector(); $("#insp .body").scrollTop = top; }
   else if (b.dataset.act === "menu") {
     const m = document.querySelector(".menu");
     m.querySelector("div") ? m.querySelector("div").remove() : m.insertAdjacentHTML("beforeend", `<div><button data-mock>${icon("edit", 15)}Edit title and tags</button><button data-mock>${icon("eyeoff", 15)}Flag NSFW</button><button data-mock>${icon("undo", 15)}Re-annotate</button><button class="danger" data-mock>${icon("trash", 15)}Delete…</button></div>`);
@@ -422,6 +437,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "+" || e.key === "=") mark(focus(), "use");
   else if (e.key === "-") mark(focus(), "avoid");
   else if (e.key === "s") only(focus());
+  else if (e.key === "d") { descOpen = !descOpen; renderInspector(); }
 });
 renderResults();
 </script>

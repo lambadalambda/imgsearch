@@ -8,6 +8,7 @@
   const mixed = window.CATALOG.map((it, i) => [((i * 17 + 5) % 42) + i / 100, it]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
   const items = mixed.map((it, i) => ({
     kind: "image",
+    desc: (window.DESCRIPTIONS || {})[it.id] || "",
     ...it,
     src: `media/${it.id}.webp`,
     ar: it.w / it.h,
@@ -39,7 +40,8 @@
     const tagWords = new Set(it.tags.flatMap(words));
     const title = new Set(words(it.title));
     const summary = new Set(words(it.summary));
-    const hit = (w) => (tagWords.has(w) ? 1 : title.has(w) ? 0.8 : summary.has(w) ? 0.5 : 0);
+    const desc = new Set(words(it.desc));
+    const hit = (w) => (tagWords.has(w) ? 1 : title.has(w) ? 0.8 : summary.has(w) ? 0.5 : desc.has(w) ? 0.35 : 0);
     return (q.reduce((sum, w) => sum + hit(w), 0) / q.length) * (0.82 + (it.title.length % 9) / 50);
   };
 
@@ -138,5 +140,5 @@
     el.innerHTML = icon(el.dataset.icon, Number(el.dataset.size) || 18) + el.innerHTML;
   });
 
-  window.IMG = { items, byId, run, similar, pct, topTags, collections, icon, esc, justify, totals: { images: 3457, videos: 1243 } };
+  window.IMG = { words, items, byId, run, similar, pct, topTags, collections, icon, esc, justify, totals: { images: 3457, videos: 1243 } };
 })();
