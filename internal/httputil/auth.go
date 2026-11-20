@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -13,6 +14,8 @@ const (
 	APIKeyHeaderName = "X-Imgsearch-API-Key"
 	APIKeyCookieName = "imgsearch_api_key"
 	apiKeyCookieSalt = "imgsearch-api-cookie-v1"
+	// uiDocumentPath is the only path that serves the UI shell.
+	uiDocumentPath = "/"
 )
 
 // TokenVerifier is the set of API tokens that the owner created in Settings.
@@ -50,7 +53,9 @@ func NewAPIAuth(cfg APIAuthConfig) *APIAuth {
 	}
 	auth := &APIAuth{apiKey: apiKey, tokens: cfg.Tokens}
 	if secret != "" {
-		auth.cookieValue = apiKeyCookieValue(secret)
+		// The key is part of the signed value, so a new startup key makes
+		// the cookies of the old key invalid.
+		auth.cookieValue = apiKeyCookieValue(secret + "\x00" + apiKey)
 	}
 	return auth
 }
@@ -64,7 +69,19 @@ func (a *APIAuth) Required() bool {
 // Require guards the protected paths.
 func (a *APIAuth) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isProtectedPath(r.URL.Path) || !a.Required() || a.authorized(r) {
+		if !isProtectedPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// A request that a browser sends for another website is refused, also
+		// while the API is open: otherwise any page that the owner visits could
+		// upload, start jobs or create tokens on this server. A client that
+		// sends a valid key or token chose to make the request and may pass.
+		if isCrossSiteBrowserRequest(r) && !a.hasValidHeaderCredential(r) {
+			WriteJSONError(w, http.StatusForbidden, "cross-site request refused")
+			return
+		}
+		if !a.Required() || a.authorized(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -72,24 +89,45 @@ func (a *APIAuth) Require(next http.Handler) http.Handler {
 	})
 }
 
-func (a *APIAuth) authorized(r *http.Request) bool {
-	if token := requestAPIKeyToken(r); token != "" {
-		if secureTokenEqual(token, a.apiKey) || (a.tokens != nil && a.tokens.Valid(token)) {
-			return true
-		}
+func (a *APIAuth) hasValidHeaderCredential(r *http.Request) bool {
+	token := requestAPIKeyToken(r)
+	if token == "" {
+		return false
 	}
-	return secureTokenEqual(requestAPIKeyCookieToken(r), a.cookieValue)
+	return secureTokenEqual(token, a.apiKey) || (a.tokens != nil && a.tokens.Valid(token))
 }
 
-// MintCookie gives every page load of the UI the auth cookie. It does this
-// also while the API is open, so an open browser tab keeps working when the
-// first token is created.
+func (a *APIAuth) authorized(r *http.Request) bool {
+	return a.hasValidHeaderCredential(r) || secureTokenEqual(requestAPIKeyCookieToken(r), a.cookieValue)
+}
+
+// isCrossSiteBrowserRequest reports whether a browser sent the request on
+// behalf of a page from another origin. Current browsers say so in
+// Sec-Fetch-Site; for older ones the Origin header is compared with the
+// Host. Scripts, agents and curl send neither header.
+func isCrossSiteBrowserRequest(r *http.Request) bool {
+	if site := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); site != "" {
+		// "none" is a navigation that the user started, for example a typed address.
+		return site != "same-origin" && site != "none"
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return false
+	}
+	parsed, err := url.Parse(origin)
+	return err != nil || !strings.EqualFold(parsed.Host, r.Host)
+}
+
+// MintCookie gives every load of the UI document the auth cookie. It does
+// this also while the API is open, so an open browser tab keeps working when
+// the first token is created. Other open paths (health check, API reference,
+// assets) do not hand out the cookie.
 func (a *APIAuth) MintCookie(next http.Handler) http.Handler {
 	if a.cookieValue == "" {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isProtectedPath(r.URL.Path) {
+		if r.URL.Path == uiDocumentPath {
 			http.SetCookie(w, &http.Cookie{
 				Name:     APIKeyCookieName,
 				Value:    a.cookieValue,

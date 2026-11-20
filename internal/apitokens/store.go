@@ -23,7 +23,8 @@ const (
 	tokenRandomBytes = 32
 	maxNameLength    = 100
 	// lastUseInterval limits last_used_at writes to one per token per interval.
-	lastUseInterval = time.Minute
+	lastUseInterval     = time.Minute
+	lastUseWriteTimeout = 2 * time.Second
 )
 
 var (
@@ -41,7 +42,9 @@ type Token struct {
 }
 
 // Store keeps the token hashes in memory so request authentication does not
-// query the database. It is the only writer of the api_tokens table.
+// query the database. It is the only writer of the api_tokens table: the
+// hashes load once, so a second HTTP process on the same data directory
+// would not see a token that this process creates or deletes.
 type Store struct {
 	db           *sql.DB
 	cookieSecret string
@@ -49,6 +52,8 @@ type Store struct {
 	mu       sync.RWMutex
 	hashes   map[string]int64
 	lastUsed map[int64]time.Time
+	// pending counts last-use writes in flight, so tests can wait for them.
+	pending sync.WaitGroup
 }
 
 func NewStore(ctx context.Context, db *sql.DB) (*Store, error) {
@@ -120,8 +125,15 @@ func (s *Store) Valid(token string) bool {
 	}
 	s.mu.Unlock()
 	if record {
-		// Best effort: a failed write must not reject a valid token.
-		_, _ = s.db.Exec(`UPDATE api_tokens SET last_used_at = datetime('now') WHERE id = ?`, id)
+		// Best effort and off the request path: the database has one
+		// connection, and a busy worker must not delay or reject a valid token.
+		s.pending.Add(1)
+		go func() {
+			defer s.pending.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), lastUseWriteTimeout)
+			defer cancel()
+			_, _ = s.db.ExecContext(ctx, `UPDATE api_tokens SET last_used_at = datetime('now') WHERE id = ?`, id)
+		}()
 	}
 	return ok
 }

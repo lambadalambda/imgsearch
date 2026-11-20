@@ -40,7 +40,7 @@ func TestAPIAuthMiddlewareAcceptsCookieToken(t *testing.T) {
 	}))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/live", nil)
-	req.AddCookie(&http.Cookie{Name: APIKeyCookieName, Value: apiKeyCookieValue("secret-token")})
+	req.AddCookie(&http.Cookie{Name: APIKeyCookieName, Value: NewAPIAuth(APIAuthConfig{APIKey: "secret-token"}).cookieValue})
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 
@@ -102,7 +102,7 @@ func TestAPIKeyCookieMiddlewareSetsCookieOnWebRequests(t *testing.T) {
 	if cookies[0].Name != APIKeyCookieName {
 		t.Fatalf("cookie name: got=%q want=%q", cookies[0].Name, APIKeyCookieName)
 	}
-	if cookies[0].Value != apiKeyCookieValue("secret-token") {
+	if cookies[0].Value != NewAPIAuth(APIAuthConfig{APIKey: "secret-token"}).cookieValue {
 		t.Fatalf("unexpected cookie value")
 	}
 
@@ -219,7 +219,7 @@ func TestAPIAuthMiddlewareGuardsMediaRoutes(t *testing.T) {
 	}
 
 	withCookie := httptest.NewRequest(http.MethodGet, "/media/videos/abc", nil)
-	withCookie.AddCookie(&http.Cookie{Name: APIKeyCookieName, Value: apiKeyCookieValue("secret-token")})
+	withCookie.AddCookie(&http.Cookie{Name: APIKeyCookieName, Value: NewAPIAuth(APIAuthConfig{APIKey: "secret-token"}).cookieValue})
 	cookieRR := httptest.NewRecorder()
 	h.ServeHTTP(cookieRR, withCookie)
 	if cookieRR.Code != http.StatusNoContent {
@@ -328,5 +328,66 @@ func TestAPIAuthCookieDependsOnInstallSecret(t *testing.T) {
 	cookie := serveAuth(t, first, "/", nil).Result().Cookies()[0]
 	if rr := serveAuth(t, second, "/api/images", func(r *http.Request) { r.AddCookie(cookie) }); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("a cookie from another install must not work: got=%d", rr.Code)
+	}
+}
+
+// An open API must not let a website that the owner visits drive it from the
+// owner's browser. Browsers mark such requests; scripts and agents do not.
+func TestAPIAuthRefusesCrossSiteBrowserRequests(t *testing.T) {
+	open := NewAPIAuth(APIAuthConfig{Tokens: fakeTokens{}, CookieSecret: "install-secret"})
+	locked := NewAPIAuth(APIAuthConfig{Tokens: fakeTokens{valid: map[string]bool{"imgs_good": true}}, CookieSecret: "install-secret"})
+	header := func(pairs ...string) func(*http.Request) {
+		return func(r *http.Request) {
+			for i := 0; i < len(pairs); i += 2 {
+				r.Header.Set(pairs[i], pairs[i+1])
+			}
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		auth    *APIAuth
+		path    string
+		prepare func(*http.Request)
+		want    int
+	}{
+		{"script without browser headers", open, "/api/images", nil, http.StatusNoContent},
+		{"the UI itself", open, "/api/images", header("Sec-Fetch-Site", "same-origin", "Origin", "http://example.com"), http.StatusNoContent},
+		{"address typed by the user", open, "/media/images/a", header("Sec-Fetch-Site", "none"), http.StatusNoContent},
+		{"another website", open, "/api/tokens", header("Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example"), http.StatusForbidden},
+		{"another local app on a different port", open, "/api/upload", header("Sec-Fetch-Site", "same-site"), http.StatusForbidden},
+		{"image embedded by another website", open, "/media/images/a", header("Sec-Fetch-Site", "cross-site"), http.StatusForbidden},
+		{"old browser, foreign Origin", open, "/api/tokens", header("Origin", "https://evil.example"), http.StatusForbidden},
+		{"old browser, own Origin", open, "/api/tokens", header("Origin", "http://example.com"), http.StatusNoContent},
+		{"cross-site with a guessed credential on an open API", open, "/api/tokens", header("Sec-Fetch-Site", "cross-site", "Authorization", "Bearer nope"), http.StatusForbidden},
+		{"cross-site client with a real token", locked, "/api/images", header("Sec-Fetch-Site", "cross-site", "Authorization", "Bearer imgs_good"), http.StatusNoContent},
+		{"pages outside the API are not affected", open, "/", header("Sec-Fetch-Site", "cross-site"), http.StatusNoContent},
+	} {
+		if rr := serveAuth(t, c.auth, c.path, c.prepare); rr.Code != c.want {
+			t.Fatalf("%s: got=%d want=%d", c.name, rr.Code, c.want)
+		}
+	}
+}
+
+// Only the UI document hands out the cookie. Other open paths, such as the
+// health check or the API reference, must not turn into a credential.
+func TestAPIAuthMintsCookieOnlyOnTheUIDocument(t *testing.T) {
+	auth := NewAPIAuth(APIAuthConfig{Tokens: fakeTokens{}, CookieSecret: "install-secret"})
+	if cookies := serveAuth(t, auth, "/", nil).Result().Cookies(); len(cookies) != 1 {
+		t.Fatalf("the UI document must mint the cookie: %+v", cookies)
+	}
+	for _, path := range []string{"/healthz", "/llms.txt", "/assets/app.js", "/favicon.ico", "/nope"} {
+		if cookies := serveAuth(t, auth, path, nil).Result().Cookies(); len(cookies) != 0 {
+			t.Fatalf("%s must not mint a cookie: %+v", path, cookies)
+		}
+	}
+}
+
+// A new startup key makes the cookies of the old key invalid.
+func TestAPIAuthCookieFollowsStartupKey(t *testing.T) {
+	old := NewAPIAuth(APIAuthConfig{APIKey: "old-key", CookieSecret: "install-secret"})
+	current := NewAPIAuth(APIAuthConfig{APIKey: "new-key", CookieSecret: "install-secret"})
+	cookie := serveAuth(t, old, "/", nil).Result().Cookies()[0]
+	if rr := serveAuth(t, current, "/api/images", func(r *http.Request) { r.AddCookie(cookie) }); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("a cookie from before the key change must not work: got=%d", rr.Code)
 	}
 }

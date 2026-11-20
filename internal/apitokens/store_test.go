@@ -19,6 +19,8 @@ func openTestDB(t *testing.T, path string) *sql.DB {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
+	// One connection, as in production; also required for ":memory:".
+	conn.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = conn.Close() })
 	if err := db.RunMigrations(context.Background(), conn); err != nil {
 		t.Fatalf("run migrations: %v", err)
@@ -153,6 +155,7 @@ func TestValidRecordsLastUse(t *testing.T) {
 		t.Fatalf("unused token has no last use: %q", listed[0].LastUsedAt)
 	}
 	store.Valid(plain)
+	store.pending.Wait()
 	listed, _ = store.List(ctx)
 	if listed[0].LastUsedAt == "" {
 		t.Fatalf("a used token must show its last use")

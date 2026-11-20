@@ -272,3 +272,39 @@ func TestListModelsUsesInjectedListerAndToleratesBlankModel(t *testing.T) {
 		t.Fatalf("expected 503 without lister, got %d", rec.Code)
 	}
 }
+
+// The stored key belongs to the stored server. A request that names another
+// server must not receive it: on an open API that would let any caller have
+// the key sent to a URL of their choice.
+func TestStoredKeyIsNotSentToADifferentServer(t *testing.T) {
+	var seen AnnotationSettings
+	h := newTestHandler(t, &Handler{
+		TestConnection: func(_ context.Context, s AnnotationSettings) error { seen = s; return nil },
+		ListModels:     func(_ context.Context, s AnnotationSettings) ([]string, error) { seen = s; return nil, nil },
+	})
+	do(t, h, http.MethodPut, "/api/settings", `{"annotation":{"backend":"openai","openai":{"base_url":"http://x/v1","api_key":"stored","model":"m"}}}`)
+
+	for _, path := range []string{"/api/settings/annotation/test", "/api/settings/annotation/models"} {
+		seen = AnnotationSettings{}
+		do(t, h, http.MethodPost, path, `{"annotation":{"backend":"openai","openai":{"base_url":"http://evil.example/v1","model":"m"}}}`)
+		if seen.OpenAI.BaseURL != "http://evil.example/v1" || seen.OpenAI.APIKey != "" {
+			t.Fatalf("%s: stored key must not go to another server: %+v", path, seen.OpenAI)
+		}
+		seen = AnnotationSettings{}
+		do(t, h, http.MethodPost, path, `{"annotation":{"backend":"openai","openai":{"base_url":"http://x/v1/","model":"m"}}}`)
+		if seen.OpenAI.APIKey != "stored" {
+			t.Fatalf("%s: the same server keeps the stored key: %+v", path, seen.OpenAI)
+		}
+	}
+
+	// Saving a new server without a key drops the old key too.
+	rec, _ := do(t, h, http.MethodPut, "/api/settings", `{"annotation":{"backend":"openai","openai":{"base_url":"http://other/v1","model":"m"}}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save: %d", rec.Code)
+	}
+	seen = AnnotationSettings{}
+	do(t, h, http.MethodPost, "/api/settings/annotation/test", `{"annotation":{"backend":"openai","openai":{"base_url":"http://other/v1","model":"m"}}}`)
+	if seen.OpenAI.APIKey != "" {
+		t.Fatalf("a new server must not inherit the old key: %+v", seen.OpenAI)
+	}
+}

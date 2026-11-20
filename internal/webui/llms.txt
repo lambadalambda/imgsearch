@@ -26,6 +26,8 @@
 
 By default the API is open: no credentials are necessary. If the owner sets an API key at startup (`-api-key` or `IMGSEARCH_API_KEY`) or creates an API token in Settings, each request to `/api/*` and `/media/*` must send the key or a token in the header `Authorization: Bearer <token>` or `X-Imgsearch-API-Key: <token>`. A request without a valid credential gets HTTP 401 with `{"error":"unauthorized"}`. `GET /llms.txt` is always open.
 
+A browser request that comes from another website gets HTTP 403 with `{"error":"cross-site request refused"}`, unless it sends a valid token. Do not send an `Origin` or `Sec-Fetch-Site` header from a script.
+
 ```
 curl -H "Authorization: Bearer imgs_…" http://127.0.0.1:8080/api/stats
 ```

@@ -271,6 +271,10 @@ func decodeUpdate(w http.ResponseWriter, r *http.Request, current AnnotationSett
 // has to round-trip the secret. A request that omits the openai block
 // entirely (for example when switching to native) keeps the stored block so
 // switching back later does not require re-entering the server details.
+//
+// The stored key is kept only for the stored server. A request for another
+// base URL must supply its own key, so no caller can have the stored key
+// sent to a server of their choice.
 func mergeAPIKey(req updateRequest, current AnnotationSettings) AnnotationSettings {
 	if req.Annotation.OpenAI == (OpenAISettings{}) {
 		req.Annotation.OpenAI = current.OpenAI
@@ -279,7 +283,7 @@ func mergeAPIKey(req updateRequest, current AnnotationSettings) AnnotationSettin
 	switch {
 	case req.ClearAPIKey:
 		next.OpenAI.APIKey = ""
-	case next.OpenAI.APIKey == "":
+	case next.OpenAI.APIKey == "" && next.OpenAI.BaseURL == current.Normalized().OpenAI.BaseURL:
 		next.OpenAI.APIKey = current.OpenAI.APIKey
 	}
 	return next

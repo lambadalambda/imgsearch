@@ -3,6 +3,7 @@
 All notable changes to this project are tracked in this file.
 
 ## Unreleased
+- security(api): refuse cross-site browser requests to `/api/*` and `/media/*` unless they carry a valid token, use the stored remote annotation API key only for the stored base URL (a different base URL needs its own key, also on save), and mint the UI cookie only on `/` with the startup key in its signature.
 - feat(api): make the API open by default and add API tokens in Settings → API access. With no startup key and no token, `/api/*` and `/media/*` need no credential; the first token (or `-api-key`) makes one necessary for clients that do not load the UI. Tokens are stored hashed and shown once. **Behavior change:** the built-in development key is gone, and a non-loopback bind without a key now starts with a warning where it refused to start.
 - docs(api): serve an API reference for LLM agents and scripts at `/llms.txt`, linked from Settings.
 - feat(search): put Blend references in the search field as thumbnails. Add to Blend / Avoid in Blend are now More like this / Less like this on tiles and in the details panel, and they toggle. Unapplied references are dashed; Update results applies them and Discard restores the applied query. The search text is the steering text, and the balance control shows in the scope line only when it has an effect. The Blend draft panel is removed.

@@ -165,6 +165,11 @@
     "px-[14px] py-[9px] min-h-[44px] sm:min-h-0 bg-surface text-ink-2 border border-line-2 rounded-full text-[13.5px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed";
   const dangerBtn =
     "px-[14px] py-[9px] min-h-[44px] sm:min-h-0 bg-surface text-bad border border-bad/60 rounded-full text-[13.5px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-[#f7dddd] disabled:opacity-50 disabled:cursor-not-allowed";
+
+  // The server keeps the stored API key only for the stored base URL.
+  const sameServer = (a: string, b: string) => a.trim().replace(/\/+$/, "") === b.trim().replace(/\/+$/, "");
+  const serverChanged = $derived(!!loaded && !sameServer($settingsDraft.form.baseUrl, loaded.annotation.openai.base_url));
+  const keyKept = $derived(!!loaded && loaded.annotation.openai.api_key_set && !$settingsDraft.clearApiKey && !serverChanged);
 </script>
 
 <section data-settings-pane aria-labelledby="settings-pane-title" class="mx-5 sm:mx-9 mt-4 mb-10 flex flex-col gap-4">
@@ -282,10 +287,15 @@
               data-settings-api-key
               class={inputClass}
               type="password"
-              placeholder={loaded.annotation.openai.api_key_set && !$settingsDraft.clearApiKey ? "Key is set — leave blank to keep it" : "Optional for local servers"}
+              placeholder={keyKept ? "Key is set — leave blank to keep it" : "Optional for local servers"}
               bind:value={$settingsDraft.form.apiKey}
               autocomplete="off"
             />
+            {#if loaded.annotation.openai.api_key_set && serverChanged}
+              <p data-settings-key-server-note class="m-0 mt-1.5 text-[12.5px] text-muted-2">
+                The stored key is used only for {loaded.annotation.openai.base_url}. Enter the key for this server, if it needs one.
+              </p>
+            {/if}
             {#if loaded.annotation.openai.api_key_set}
               <label class="mt-1.5 flex items-center gap-2 min-h-[44px] sm:min-h-0 text-[12.5px] text-muted-2 cursor-pointer">
                 <input type="checkbox" bind:checked={$settingsDraft.clearApiKey} data-settings-clear-key class="accent-accent" />

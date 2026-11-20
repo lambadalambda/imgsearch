@@ -425,7 +425,7 @@
           {#if $mode.mode === "byimage" && $queryImage}
             <span data-query-image class="inline-flex items-center gap-1">
               <span class="text-ink-2">
-                {#if $queryImage.text}"{$queryImage.text}" · {/if}More like {$queryImage.files.length + $queryImage.imageIds.length} · Less like {$queryImage.negativeFiles.length + $queryImage.negativeImageIds.length}
+                {#if $queryImage.text}"{$queryImage.text}" ·{" "}{/if}More like {$queryImage.files.length + $queryImage.imageIds.length} · Less like {$queryImage.negativeFiles.length + $queryImage.negativeImageIds.length}
               </span>
               <button
                 type="button"
