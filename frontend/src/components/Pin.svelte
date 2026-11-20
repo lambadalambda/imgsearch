@@ -3,7 +3,7 @@
   import { relativeMatchLabel } from "../lib/searchPresentation";
   import { fallbackToOriginal, formatDuration } from "../lib/utils";
   import Icon from "./Icon.svelte";
-  import { addLibraryReference, setSimilar, lightboxPin, openFeed, openCollectionPicker } from "../lib/stores";
+  import { addLibraryReference, blendRoles, setSimilar, lightboxPin, openFeed, openCollectionPicker } from "../lib/stores";
   import { createMediaActions } from "../lib/mediaActions";
   import ConfirmDialog from "./ConfirmDialog.svelte";
 
@@ -114,10 +114,14 @@
 
   // The action bar must never wrap over the image. A narrow tile (a portrait
   // video, for example) shows fewer buttons; the others move into the More menu.
+  // Marked when the item is a reference in the search field.
+  const referenceRole = $derived($blendRoles.get(pin.imageId));
+
   interface TileAction {
     id: string;
     label: string;
-    hint?: string;
+    /** Toggle state, for the reference actions. */
+    pressed?: boolean;
     icon: "plus" | "minus" | "similar" | "save" | "feed";
     tone?: string;
     run: () => void;
@@ -125,8 +129,8 @@
   const BUTTON_PX = 32; // 28 px button + 4 px gap
   const BAR_PADDING_PX = 12;
   const tileActions = $derived<TileAction[]>([
-    { id: "blend", label: "Add to Blend", hint: "More like this", icon: "plus", tone: "hover:!bg-moss hover:!text-white", run: () => addLibraryReference(pin) },
-    { id: "avoid-blend", label: "Avoid in Blend", hint: "Less like this", icon: "minus", tone: "hover:!bg-bad hover:!text-white", run: () => addLibraryReference(pin, "avoid") },
+    { id: "blend", label: "More like this", icon: "plus", pressed: referenceRole === "use", tone: referenceRole === "use" ? "!bg-moss !text-white" : "hover:!bg-moss hover:!text-white", run: () => addLibraryReference(pin) },
+    { id: "avoid-blend", label: "Less like this", icon: "minus", pressed: referenceRole === "avoid", tone: referenceRole === "avoid" ? "!bg-bad !text-white" : "hover:!bg-bad hover:!text-white", run: () => addLibraryReference(pin, "avoid") },
     { id: "similar", label: "Find similar", icon: "similar", run: findSimilar },
     { id: "save", label: "Save to collection", icon: "save", run: () => openCollectionPicker(pin) },
     ...(canFeed ? [{ id: "feed", label: "Start similar-video feed", icon: "feed" as const, run: () => openFeed(pin) }] : []),
@@ -154,6 +158,7 @@
   data-pin-media-type={pin.mediaType}
   data-pin-anchor={pin.isAnchor ? "true" : undefined}
   data-pin-nsfw={nsfwFlagged ? "true" : undefined}
+  data-pin-reference={referenceRole}
   data-pin-open={$lightboxPin?.key === pin.key ? "true" : undefined}
   class="tile relative {menuOpen ? 'menu-open z-30' : ''}"
   style:width={`${width}px`}
@@ -175,14 +180,19 @@
       alt={pin.title}
       loading="lazy"
       decoding="async"
-      class="block w-full h-full object-cover"
+      class="block w-full h-full object-cover {referenceRole === 'avoid' ? 'grayscale brightness-75' : ''}"
     />
-    {#if $lightboxPin?.key === pin.key}
+    {#if referenceRole}
+      <span class="absolute inset-0 rounded border-4 pointer-events-none {referenceRole === 'avoid' ? 'border-bad' : 'border-moss'}"></span>
+    {:else if $lightboxPin?.key === pin.key}
       <span class="absolute inset-0 rounded border-[3px] border-ink pointer-events-none"></span>
     {:else if pin.isAnchor}
       <span class="absolute inset-0 rounded border-[3px] border-accent pointer-events-none"></span>
     {/if}
     <span class="absolute top-1.5 left-1.5 flex flex-col items-start gap-1">
+      {#if referenceRole}
+        <span class="{badge} text-white {referenceRole === 'avoid' ? 'bg-bad' : 'bg-moss'}">{referenceRole === "avoid" ? "− Less" : "+ More"}</span>
+      {/if}
       {#if pin.isAnchor}
         <span data-pin-anchor-label class="{lightBadge} text-accent-strong">Search image</span>
       {/if}
@@ -216,7 +226,7 @@
   <!-- Hover and keyboard-focus actions. Touch devices use the details view. -->
   <div class="actions absolute inset-x-0 bottom-0 flex items-end gap-1 p-1.5 pt-6 rounded-b">
     {#each barActions as item (item.id)}
-      <button type="button" data-pin-action={item.id} class="{action} {item.tone ?? ''} {item.id === 'similar' ? 'ml-auto' : ''}" onclick={item.run} aria-label={item.label} title={item.hint ?? item.label}>
+      <button type="button" data-pin-action={item.id} class="{action} {item.tone ?? ''} {item.id === 'similar' ? 'ml-auto' : ''}" onclick={item.run} aria-label={item.label} aria-pressed={item.pressed} title={item.label}>
         <Icon name={item.icon} class="w-4 h-4" />
       </button>
     {/each}
@@ -226,7 +236,7 @@
       </summary>
       <div class="absolute {menuFromLeft ? 'left-0' : 'right-0'} {menuBelow ? 'top-[calc(100%+6px)]' : 'bottom-[calc(100%+6px)]'} min-w-[168px] bg-surface border border-line-2 rounded-[12px] p-1.5 grid gap-px shadow-elev" role="menu">
         {#each menuActions as item (item.id)}
-          <button type="button" role="menuitem" data-pin-action={item.id} class={menuItem} onclick={() => { closeMenu(); item.run(); }}>{item.hint ?? item.label}</button>
+          <button type="button" role="menuitem" data-pin-action={item.id} class={menuItem} onclick={() => { closeMenu(); item.run(); }}>{item.pressed ? "✓ " : ""}{item.label}</button>
         {/each}
         <button type="button" role="menuitem" data-pin-menu="nsfw" class={menuItem} onclick={flagNSFW} disabled={$actionPending}>
           {nsfwFlagged ? "Unflag NSFW" : "Flag NSFW"}

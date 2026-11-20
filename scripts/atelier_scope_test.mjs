@@ -216,7 +216,7 @@ export async function replacementScopeChecks(browser, baseURL) {
             mimeType: "image/png",
             buffer: Buffer.from([4, 5, 6]),
           });
-        await page.getByRole("button", { name: "Apply Blend", exact: true }).click();
+        await page.locator("[data-blend-submit]").click();
       } else {
         await page.locator("#atelier-search").fill("new-query");
         await page.locator("#atelier-search").press("Enter");

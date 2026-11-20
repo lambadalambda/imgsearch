@@ -68,7 +68,7 @@ export async function resultStateChecks(browser, baseURL) {
         await page.locator('[data-pin-key="image:9001"]').waitFor();
         // A → tag → B → Back tag → Back A: A's submitted query is no longer retained.
         await page.locator('input[type="file"][accept="image/*"]').setInputFiles({ name: "query-b.png", mimeType: "image/png", buffer: Buffer.from([4, 5, 6]) });
-        await page.getByRole("button", { name: "Search Blend", exact: true }).click();
+        await page.locator("[data-blend-submit]").click();
         await page.locator('[data-pin-key="image:9002"]').waitFor();
         await page.goBack();
         await page.locator('[data-pin-key="image:9001"]').waitFor();

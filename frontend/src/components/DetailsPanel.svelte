@@ -4,6 +4,7 @@
   import {
     addLibraryReference,
     blendDraft,
+    blendRoles,
     descriptionOpen,
     includeNSFW,
     lightboxPin,
@@ -574,6 +575,20 @@
 
       <!-- Outside the scrolling content: actions stay reachable below a long description. -->
       <div data-lightbox-actions class="relative shrink-0 border-t border-line bg-surface p-2.5">
+        {#if !editing}
+          <!-- Adds the item to the search field as a reference. The results change on Update results. -->
+          {@const role = $blendRoles.get(pin.imageId)}
+          <div class="grid grid-cols-2 gap-1.5 mb-1.5 text-[12.5px]">
+            <button type="button" data-lightbox-action="blend" aria-pressed={role === "use"} onclick={() => addLibraryReference(pin)}
+              class="inline-flex items-center justify-center gap-1.5 min-h-11 rounded-full border cursor-pointer {role === 'use' ? 'bg-moss border-moss text-white' : 'border-line-2 hover:border-moss hover:text-moss'}">
+              <Icon name="plus" class="w-4 h-4" />More like this
+            </button>
+            <button type="button" data-lightbox-action="avoid-blend" aria-pressed={role === "avoid"} onclick={() => addLibraryReference(pin, "avoid")}
+              class="inline-flex items-center justify-center gap-1.5 min-h-11 rounded-full border cursor-pointer {role === 'avoid' ? 'bg-bad border-bad text-white' : 'border-line-2 hover:border-bad hover:text-bad'}">
+              <Icon name="minus" class="w-4 h-4" />Less like this
+            </button>
+          </div>
+        {/if}
         <div class="flex flex-wrap items-center gap-1.5 text-[12.5px]">
           {#if editing}
             <button type="button" data-lightbox-edit-save disabled={$actionPending} onclick={saveEdit} class="min-h-11 px-4 bg-ink text-[#fffdf8] rounded-full font-semibold cursor-pointer disabled:opacity-50">
@@ -592,8 +607,6 @@
         </div>
         {#if moreOpen && !editing}
           <div id="lightbox-more" class="absolute bottom-full inset-x-0 grid grid-cols-2 gap-2 p-3 bg-surface border-t border-line shadow-lg max-h-[40vh] overflow-auto">
-            <button type="button" class={menuBtn} onclick={() => { if (addLibraryReference(pin)) close(); }}>Add to Blend</button>
-            <button type="button" class={menuBtn} onclick={() => { if (addLibraryReference(pin, "avoid")) close(); }}>Avoid in Blend</button>
             <a href={pin.mediaUrl} target="_blank" rel="noreferrer noopener" class="{menuBtn} inline-flex items-center justify-center no-underline">Open original</a>
             <button type="button" data-lightbox-action="nsfw" disabled={$actionPending} onclick={nsfwAction} class={menuBtn}>
               {pin.isNSFW ? "Unflag NSFW" : "Flag NSFW"}

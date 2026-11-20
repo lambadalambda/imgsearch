@@ -75,7 +75,7 @@ it("sends Use and Avoid references in separate multipart fields", async () => {
     expect((body.get("negative_file") as File).name).toBe("avoid.png");
     expect((body.get("file") as File).name).toBe("use.png");
     await searchByImage({ negativeImageIds: [2], text: "blue" });
-    await expect(searchByImage({ negativeImageIds: [2] })).rejects.toThrow(/Use reference or text/);
+    await expect(searchByImage({ negativeImageIds: [2] })).rejects.toThrow(/reference or search text/);
     await expect(searchByImage({ imageIds: [1], negativeImageIds: [1] })).rejects.toThrow(/already|duplicate/i);
     await expect(searchByImage({ imageIds: [1], negativeImageIds: [2,3,4,5,6,7,8,9] })).rejects.toThrow(/1 to 8/);
     const large = new Blob();

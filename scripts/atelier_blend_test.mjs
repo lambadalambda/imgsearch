@@ -21,6 +21,24 @@ await page.route('**/api/**', route => {
 });
 const file = name => ({ name, mimeType: 'image/png', buffer: Buffer.from([1, 2, 3]) });
 const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+const text = () => page.getByRole('searchbox');
+const submitButton = () => page.locator('[data-blend-submit]');
+const chip = i => page.locator('[data-blend-chip]').nth(i - 1);
+const roleOf = i => chip(i).getAttribute('data-blend-role');
+const openChip = async i => { if (await chip(i).getAttribute('aria-expanded') !== 'true') await chip(i).click(); };
+const closeChip = () => page.keyboard.press('Escape');
+const setRole = async (i, role) => {
+  await openChip(i);
+  await page.locator('[data-blend-popover]').getByRole('button', { name: role === 'avoid' ? 'Less like this' : 'More like this', exact: true }).click();
+  await closeChip();
+};
+const removeRef = async i => { await openChip(i); await page.getByRole('button', { name: `Remove reference ${i}`, exact: true }).click(); };
+// Drop the applied query or the unsent draft, then go to the Library.
+const cancel = async () => {
+  if (await page.locator('[data-query-image-clear]').count()) await page.locator('[data-query-image-clear]').click();
+  else if (await page.locator('[data-blend-discard]').count()) await page.locator('[data-blend-discard]').click();
+  await page.locator('[data-rail-item="library"]').click();
+};
 try {
   await page.goto(server.resolvedUrls.local[0]);
   const picker = page.locator('input[type=file][accept="image/*"]');
@@ -31,12 +49,12 @@ try {
   await page.waitForResponse('**/api/search/by-image?*');
   assert.equal(requests.length, 1, 'initial single selection searches immediately');
   await picker.setInputFiles([file('b.png'), file('c.png')]);
-  await page.getByLabel('Steering text').fill('blue sky');
+  await text().fill('blue sky');
   const slider = page.getByRole('slider', { name: 'Images / Text balance' });
   await slider.fill('0.75');
   await settle();
   assert.equal(requests.length, 1, 'draft edits do not search');
-  await page.getByRole('button', { name: 'Apply Blend', exact: true }).click();
+  await submitButton().click();
   await page.waitForResponse('**/api/search/by-image?*');
   assert.equal(requests.length, 2);
   assert.equal((requests[1].match(/name="file";/g) || []).length, 3);
@@ -48,13 +66,13 @@ try {
   await page.goForward();
   await page.waitForResponse('**/api/search/by-image?*');
   assert.equal(requests[2].replace(/------[^\r\n]+/g, ''), requests[1].replace(/------[^\r\n]+/g, ''));
-  await page.getByRole('button', { name: 'Remove reference 2', exact: true }).click();
+  await removeRef(2);
   await settle();
   assert.equal(requests.length, 3);
   assert.equal(await page.locator('[data-blend-preview]').count(), 2);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   for (const kind of ['paste', 'drop']) {
-    await page.getByRole('form', { name: 'Blend search', exact: true }).evaluate((form, kind) => {
+    await page.locator('[data-search-form]').evaluate((form, kind) => {
       const transfer = new DataTransfer();
       transfer.items.add(new File(['ref'], `${kind}.png`, { type: 'image/png' }));
       form.dispatchEvent(kind === 'paste'
@@ -78,10 +96,10 @@ try {
     await held;
     await route.fulfill({ json: { results: [], total: 999 } }).catch(() => {});
   });
-  await page.getByRole('button', { name: 'Apply Blend', exact: true }).click();
+  await submitButton().click();
   await started;
-  await page.getByLabel('Steering text').fill('new steering');
-  await page.getByRole('button', { name: 'Apply Blend', exact: true }).click();
+  await text().fill('new steering');
+  await submitButton().click();
   await page.waitForResponse('**/api/search/by-image?*');
   const staleResponse = page.waitForResponse(async response =>
     response.url().includes('/api/search/by-image') && (await response.json()).total === 999);
@@ -95,8 +113,8 @@ try {
   await picker.setInputFiles([file('fresh-a.png'), file('fresh-b.png')]);
   await settle();
   assert.equal(requests.length, beforeMulti, 'initial multiple selection needs Search');
-  assert.equal(await slider.isDisabled(), true, 'balance is disabled without text');
-  await page.getByRole('button', { name: 'Search Blend', exact: true }).click();
+  assert.equal(await slider.count(), 0, 'no balance control without text');
+  await submitButton().click();
   await page.waitForResponse('**/api/search/by-image?*');
   assert.equal((requests.at(-1).match(/name="file";/g) || []).length, 2);
   assert.doesNotMatch(requests.at(-1), /name="text_weight"/);

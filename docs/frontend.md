@@ -5,6 +5,14 @@ Vite, with source in `frontend/` and build output embedded into the Go binary
 from `internal/webui/atelier/dist/`. It uses the shared `/api/*` and `/media/*`
 routes. Retired `/legacy` and `/legacy/*` URLs return **404**, not redirects.
 
+## Layout
+
+Atelier is image-first. One sticky top bar holds search, media type, sort, the NSFW filter and Upload. A scope line under it names the results and shows counts, unsent reference changes, tag shortcuts and the tile size. Results are a justified grid of images only (`ResultGrid.svelte`, `Pin.svelte`, `lib/justify.ts`); title, description and tags are in the details panel.
+
+The details panel (`DetailsPanel.svelte`) docks beside the grid at 900 px and wider and is not modal there; narrower screens get a modal full-screen sheet. It clamps long descriptions, lists similar items that open in the panel with a path back, and holds all item actions. The desktop rail shows icons with tooltip labels; phones keep bottom tabs. Press `/` to focus search. See [blend search](blend-search.md) for references in the search field.
+
+The browser tests still use the older `data-pin*` (tile) and `data-lightbox*` (details panel) hooks.
+
 ## Atelier scope (MVP)
 
 The first cut of the Atelier SPA covers:

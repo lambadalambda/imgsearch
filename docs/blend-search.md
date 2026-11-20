@@ -4,13 +4,17 @@ Blend search combines Use images, Avoid images and optional text into one query.
 
 ## Use
 
-Select, paste or drop up to eight images in the search bar. The first single-image selection starts a search immediately; an initial multi-image selection waits for Search Blend. Add steering text, such as "outdoors at night", and adjust the Images/Text balance. Select Apply Blend after changing references, text or balance.
+References are images in the search field. A "More like this" reference steers toward its content; a "Less like this" reference steers away. The older names Use and Avoid are still the API terms.
 
-Use **Add to Blend** on a result card or under **More** in its Lightbox to select a library reference. Use **Avoid in Blend** to steer away from an unwanted result. Each reference has a Use/Avoid control, including uploaded images. Changing a stored reference's role moves it to that role; it does not add a second copy.
+Add a reference with the + or − button on a result tile (hover or keyboard focus), with **More like this** / **Less like this** in the details panel, or with a file: select, paste or drop up to eight images on the search field. One file into an empty field starts a search immediately. Phones have no hover, so use the details panel there.
 
-Video references use the displayed search-match frame, or the preview frame in Library. They show "Uses this video frame". Blend does not use the whole clip, audio or transcript.
+References show as small thumbnails in the search field. A dashed border means the results do not use that reference yet. Select **Update results** to apply the changes; the scope line shows how many changes are not applied, and **Discard** restores the applied query. Adding references does not run a search and does not move the results.
 
-Keep browsing to add references. Selection does not run a search or discard steering text or other draft edits. An Avoid selection from a text search keeps that text as the positive basis. From a Similar search, it keeps the anchor image. In Library, add a Use image or steering text before submitting an Avoid-only draft. Library references and external files can be combined, up to eight references across both roles.
+The text in the search field steers the search, for example "outdoors at night". With a "More like this" image and text, an Images/Text balance control shows in the scope line. Select a thumbnail to see the reference, change its role or remove it. Selecting a tile's own + or − again removes that reference.
+
+Video references use the displayed search-match frame, or the preview frame in Library. Their thumbnail details show "Uses this video frame". Blend does not use the whole clip, audio or transcript.
+
+Keep browsing to add references: tags, text searches and Library keep the draft. A "Less like this" reference from a text search keeps the text in the field as the positive basis. From a Similar search, it keeps the anchor image. In Library, add a "More like this" image or text before you submit a draft that has only "Less like this" references. Library references and external files can be combined, up to eight references across both roles.
 
 Blend searches for shared traits. It is not a union of separate image searches or an image-editing instruction. References with very different subjects can produce a weak middle ground. Start with a few related images and change one part of the query at a time.
 
@@ -48,6 +52,6 @@ All terms use the current model's embedding space. Images have equal weight with
 
 ## Session limits
 
-Reference files stay in browser memory for the draft and latest submitted query. Browsing Library does not discard the draft. Library references keep an image ID and preview URL, not another copy of the original file. Browser history can restore a retained submitted query, but a reload falls back to Library. No references or image data are saved in the URL.
+Reference files stay in browser memory for the draft and latest submitted query. Browsing does not discard the draft. Library references keep an image ID and preview URL, not another copy of the original file. Browser history can restore a retained submitted query, but a reload falls back to Library. No references or image data are saved in the URL.
 
 Per-image weights, "match any reference" searches and saved query collections are outside this version.

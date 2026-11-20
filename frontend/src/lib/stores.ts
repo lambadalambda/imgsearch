@@ -1,4 +1,5 @@
 import { validateBlend } from "./blendValidation";
+import { countChanges, pendingReferences } from "./blendDraft";
 import { writable, derived, get } from "svelte/store";
 import { hasSearchChrome } from "./searchPresentation";
 import type { Pin, StatsResponse } from "./types";
@@ -96,6 +97,8 @@ export function setDuplicates(): void {
 /** Latest submitted image search, independent of unsent draft edits. */
 export interface QueryImage {
   id: number;
+  /** The submitted references, to show what is applied and to discard draft edits. */
+  references: readonly BlendReference[];
   file?: File | Blob;
   name: string;
   previewUrl: string;
@@ -124,45 +127,79 @@ export interface BlendReference {
   previewUrl?: string;
 }
 
+/** The search field and its references. Nothing here changes the results
+ *  until it is submitted. `text` is the search text and, with references, the
+ *  steering text of the Blend. */
 const emptyBlendDraft = () => ({
-  references: [] as BlendReference[], steering: "", textWeight: 0.5, open: false, error: "",
-  searchValue: get(mode).mode === "search" ? get(mode).query ?? "" : "",
+  references: [] as BlendReference[], textWeight: 0.5, error: "",
+  text: get(mode).mode === "search" ? get(mode).query ?? "" : "",
 });
 export const blendDraft = writable(emptyBlendDraft());
 export function resetBlendDraft(): void { blendDraft.set(emptyBlendDraft()); }
+
+// The search field mirrors URL-driven text searches (Back, Forward, links).
+// A draft with references keeps its unsent text.
+mode.subscribe((current) => {
+  const draft = get(blendDraft);
+  if (draft.references.length || current.mode === "byimage") return;
+  const text = current.mode === "search" ? current.query ?? "" : "";
+  if (text !== draft.text) blendDraft.set({ ...draft, text });
+});
+
+/** Drop unsent edits: back to the applied Blend, or to no references. */
+export function discardBlendDraft(): void {
+  const applied = get(mode).mode === "byimage" ? get(queryImage) : null;
+  blendDraft.set(applied
+    ? { references: applied.references.map(ref => ({ ...ref })), text: applied.text, textWeight: applied.textWeight, error: "" }
+    : emptyBlendDraft());
+}
+
+/** What "Update results" would change: per-reference pending flags and the number of edits. */
+export const blendChanges = derived([blendDraft, mode, queryImage], ([$draft, $mode, $queryImage]) => {
+  const applied = $mode.mode === "byimage" ? $queryImage : null;
+  return { pending: pendingReferences($draft.references, applied), count: countChanges($draft, applied) };
+});
+
+/** Role of each library reference in the draft, by image ID. Tiles read this,
+ *  so it changes only when the references change, not on every keystroke. */
+export const blendRoles = writable(new Map<number, BlendRole>());
+let lastRoleReferences: readonly BlendReference[] | null = null;
+blendDraft.subscribe((draft) => {
+  if (draft.references === lastRoleReferences) return;
+  lastRoleReferences = draft.references;
+  blendRoles.set(new Map(draft.references.flatMap((ref) => ref.imageId !== undefined ? [[ref.imageId, ref.role ?? "use"] as const] : [])));
+});
 
 function libraryReference(pin: Pin, role: BlendRole): BlendReference {
   return { imageId: pin.imageId, name: pin.title || pin.filename, previewUrl: pin.thumbUrl, mediaType: pin.mediaType, role };
 }
 
-/** Selection edits only the draft, never the submitted query or its identity. */
+/** Selection edits only the draft, never the submitted query or its identity.
+ *  Selecting a reference's own role again removes it. */
 export function addLibraryReference(pin: Pin, role: BlendRole = "use"): boolean {
   let draft = get(blendDraft);
   const current = get(mode);
   if (!Number.isSafeInteger(pin.imageId) || pin.imageId <= 0) {
     const error = pin.mediaType === "video"
-      ? "This video has no indexed frame to use in Blend."
-      : "This item has no indexed image to use in Blend.";
-    blendDraft.set({ ...draft, open: true, error });
+      ? "This video has no indexed frame to use as a reference."
+      : "This item has no indexed image to use as a reference.";
+    blendDraft.set({ ...draft, error });
     if (!hasSearchChrome(current.mode)) setLibrary();
     return false;
   }
-  if (!draft.open && role === "avoid") {
-    if (current.mode === "search") draft = { ...draft, steering: current.query ?? "" };
-    if (current.mode === "similar" && current.similarTo !== undefined) {
-      const anchor = get(pins).find(item => item.imageId === current.similarTo);
-      draft = { ...draft, references: [anchor ? libraryReference(anchor, "use") :
-        { imageId: current.similarTo, name: `Image ${current.similarTo}`, role: "use" }] };
-    }
+  // "Less like this" on Similar results keeps the anchor image as the positive basis.
+  if (!draft.references.length && role === "avoid" && current.mode === "similar" && current.similarTo !== undefined) {
+    const anchor = get(pins).find(item => item.imageId === current.similarTo);
+    draft = { ...draft, references: [anchor ? libraryReference(anchor, "use") :
+      { imageId: current.similarTo, name: `Image ${current.similarTo}`, role: "use" }] };
   }
   const existing = draft.references.find(ref => ref.imageId === pin.imageId);
-  const error = existing && (existing.role ?? "use") === role
-    ? "This image is already in Blend."
-    : !existing && draft.references.length >= 8 ? "Choose up to 8 reference images." : "";
-  const references = error ? draft.references : existing
-    ? draft.references.map(ref => ref.imageId === pin.imageId ? { ...ref, role } : ref)
-    : [...draft.references, libraryReference(pin, role)];
-  blendDraft.set({ ...draft, open: true, error, references });
+  const error = !existing && draft.references.length >= 8 ? "Choose up to 8 reference images." : "";
+  const references = error ? draft.references
+    : !existing ? [...draft.references, libraryReference(pin, role)]
+    : (existing.role ?? "use") === role ? draft.references.filter(ref => ref !== existing)
+    : draft.references.map(ref => ref === existing ? { ...ref, role } : ref);
+  blendDraft.set({ ...draft, error, references });
   if (!hasSearchChrome(current.mode)) setLibrary();
   return !error;
 }
@@ -185,11 +222,10 @@ export function submitBlend(references: readonly BlendReference[], text = "", te
   if (previous?.file) URL.revokeObjectURL(previous.previewUrl);
   const file = files[0];
   queryImageSeq += 1;
-  queryImage.set({ id: queryImageSeq, file, files, imageIds, negativeFiles, negativeImageIds, text: text.trim(), textWeight,
+  queryImage.set({ id: queryImageSeq, references: references.map(ref => ({ ...ref })), file, files, imageIds, negativeFiles, negativeImageIds, text: text.trim(), textWeight,
     name: name ?? (references.length === 1 ? references[0].name : `${references.length} reference images`),
     previewUrl: file ? URL.createObjectURL(file) : use.find(ref => ref.previewUrl)?.previewUrl ?? "" });
-  blendDraft.set({ references: references.map(ref => ({ ...ref })),
-    steering: text, textWeight, open: true, error: "", searchValue: get(blendDraft).searchValue });
+  blendDraft.set({ references: references.map(ref => ({ ...ref })), text, textWeight, error: "" });
   mode.set({ mode: "byimage" });
 }
 
@@ -317,7 +353,7 @@ export const headline = derived([mode, collectionName], ([$mode, $collectionName
     return "Duplicates";
   }
   if ($mode.mode === "byimage") {
-    return "Similar to your image";
+    return "Image search";
   }
   return "Library";
 });

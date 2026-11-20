@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from "vitest";
 import { get } from "svelte/store";
-import { addLibraryReference, blendDraft, clearQueryImage, mode, pins, queryImage, setBlend, setLibrary, setQuery, setSimilar, submitBlend } from "./stores";
+import { addLibraryReference, blendDraft, clearQueryImage, discardBlendDraft, mode, pins, queryImage, setBlend, setLibrary, setQuery, setSimilar, submitBlend } from "./stores";
 import type { Pin } from "./types";
 
 const pin = (imageId: number, mediaType = "image") => ({ imageId, mediaType, title: `Pin ${imageId}`, filename: "image.jpg", thumbUrl: "/thumb.jpg" }) as Pin;
@@ -19,23 +19,43 @@ it("moves a stored video frame between roles without duplicates, even at the lim
 it("preserves submitted identity and unsent text, balance, and Use refs when adding Avoid", () => {
   setBlend([], "submitted", 0.75, undefined, [{ imageId: 1, name: "Use" }]);
   const submitted = get(queryImage);
-  blendDraft.update(d => ({ ...d, steering: "unsent", textWeight: 0.25 }));
+  blendDraft.update(d => ({ ...d, text: "unsent", textWeight: 0.25 }));
   addLibraryReference(pin(2), "avoid");
   expect(get(queryImage)).toBe(submitted);
-  expect(get(blendDraft)).toMatchObject({ steering: "unsent", textWeight: 0.25 });
+  expect(get(blendDraft)).toMatchObject({ text: "unsent", textWeight: 0.25 });
   expect(get(blendDraft).references.map(r => r.imageId)).toEqual([1, 2]);
-  submitBlend(get(blendDraft).references, get(blendDraft).steering, get(blendDraft).textWeight);
+  submitBlend(get(blendDraft).references, get(blendDraft).text, get(blendDraft).textWeight);
   expect(get(queryImage)).toMatchObject({ imageIds: [1], negativeImageIds: [2], text: "unsent", textWeight: 0.25 });
   expect(get(queryImage)?.id).not.toBe(submitted?.id);
 });
 
-it("seeds Avoid from the submitted text search, not unsent input", () => {
+it("keeps the text in the search field as the basis when adding Avoid from a text search", () => {
   setQuery("forest");
-  blendDraft.update(d => ({ ...d, searchValue: "unsent" }));
+  expect(get(blendDraft).text).toBe("forest");
   addLibraryReference(pin(2), "avoid");
-  expect(get(blendDraft).steering).toBe("forest");
-  submitBlend(get(blendDraft).references, get(blendDraft).steering);
+  expect(get(blendDraft).text).toBe("forest");
+  submitBlend(get(blendDraft).references, get(blendDraft).text);
   expect(get(queryImage)).toMatchObject({ imageIds: [], negativeImageIds: [2], text: "forest" });
+});
+
+it("removes a reference when its own role is selected again", () => {
+  addLibraryReference(pin(1));
+  addLibraryReference(pin(2), "avoid");
+  expect(addLibraryReference(pin(1))).toBe(true);
+  expect(get(blendDraft).references.map(r => r.imageId)).toEqual([2]);
+  expect(get(blendDraft).error).toBe("");
+});
+
+it("discards draft edits back to the applied Blend, or to no references", () => {
+  addLibraryReference(pin(1));
+  discardBlendDraft();
+  expect(get(blendDraft).references).toEqual([]);
+  submitBlend([{ imageId: 1, name: "Use", previewUrl: "/use.jpg" }], "sky", 0.25);
+  addLibraryReference(pin(2), "avoid");
+  blendDraft.update(d => ({ ...d, text: "unsent", textWeight: 0.9 }));
+  discardBlendDraft();
+  expect(get(blendDraft)).toMatchObject({ text: "sky", textWeight: 0.25, error: "" });
+  expect(get(blendDraft).references).toMatchObject([{ imageId: 1, name: "Use", previewUrl: "/use.jpg" }]);
 });
 
 it("seeds legacy Similar with the anchor metadata from pins", () => {
@@ -48,7 +68,7 @@ it("seeds legacy Similar with the anchor metadata from pins", () => {
 
 it("allows an Avoid-only Library draft but requires a positive basis on Apply", () => {
   addLibraryReference(pin(2), "avoid");
-  expect(() => submitBlend(get(blendDraft).references)).toThrow(/Use reference or text/);
+  expect(() => submitBlend(get(blendDraft).references)).toThrow(/reference or search text/);
   expect(get(queryImage)).toBeNull();
   submitBlend(get(blendDraft).references, "forest");
   expect(get(queryImage)?.negativeImageIds).toEqual([2]);
@@ -69,7 +89,7 @@ it("rejects a frameless video without changing an uploaded Use reference", () =>
   const submitted = get(queryImage);
   const video = { ...pin(42, "video"), imageId: undefined } as unknown as Pin;
   expect(addLibraryReference(video, "avoid")).toBe(false);
-  expect(get(blendDraft)).toMatchObject({ references: draft.references, steering: "forest", textWeight: 0.75 });
+  expect(get(blendDraft)).toMatchObject({ references: draft.references, text: "forest", textWeight: 0.75 });
   expect(get(blendDraft).references[0].role).not.toBe("avoid");
   expect(get(blendDraft).error).toMatch(/video.*no.*frame/i);
   expect(get(queryImage)).toBe(submitted);

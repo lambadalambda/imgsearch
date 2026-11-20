@@ -9,7 +9,6 @@
     openUpload,
     setCollections,
     setLibrary,
-    blendDraft,
   } from "../lib/stores";
   import { filterSummary, hasSearchChrome } from "../lib/searchPresentation";
   import Icon from "./Icon.svelte";
@@ -37,8 +36,8 @@
 <svelte:window onkeydown={focusSearch} />
 
 <!-- One bar for search, filters and Upload. Views without search show their title here.
-     The bar scrolls away while the Blend panel or the phone filter panel is open. -->
-<header class="top-bar {($blendDraft.open && searchable) || filtersOpen ? '' : 'sticky top-0'} z-20 flex flex-wrap items-center gap-2 px-2 sm:px-4 py-2 bg-bg/90 backdrop-blur">
+     The bar scrolls away while the phone filter panel is open. -->
+<header class="top-bar {filtersOpen ? '' : 'sticky top-0'} z-20 flex flex-wrap items-center gap-2 px-2 sm:px-4 py-2 bg-bg/90 backdrop-blur">
   {#if searchable}
     <SearchBar />
   {:else}

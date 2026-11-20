@@ -2,6 +2,7 @@
   import Rail from "./components/Rail.svelte";
   import TopBar from "./components/TopBar.svelte";
   import QuickRow from "./components/QuickRow.svelte";
+  import BlendStatus from "./components/BlendStatus.svelte";
   import StatisticsPane from "./components/StatisticsPane.svelte";
   import SettingsPane from "./components/SettingsPane.svelte";
   import DuplicatesPane from "./components/DuplicatesPane.svelte";
@@ -362,7 +363,7 @@
   });
 
   const scopeLabel = $derived(
-    { search: "Text search", tag: "Browse tag", byimage: "Image search", similar: "Similar media" }[$mode.mode as string] ?? "",
+    { search: "Text search", tag: "Browse tag", similar: "Similar media" }[$mode.mode as string] ?? "",
   );
 
   function loadMore() {
@@ -422,15 +423,15 @@
         {/if}
         <div data-results-meta role="status" aria-live="polite" class="flex flex-wrap gap-x-2 items-center">
           {#if $mode.mode === "byimage" && $queryImage}
-            <span data-query-image class="inline-flex items-center gap-2">
-              {#if $queryImage.previewUrl}
-                <img src={$queryImage.previewUrl} alt="" class="w-7 h-7 rounded-[6px] object-cover border border-line" />
-              {/if}
-              <span class="text-ink-2">Blend: {#if $queryImage.text}"{$queryImage.text}" · {/if}Use {$queryImage.files.length + $queryImage.imageIds.length} · Avoid {$queryImage.negativeFiles.length + $queryImage.negativeImageIds.length}</span>
+            <span data-query-image class="inline-flex items-center gap-1">
+              <span class="text-ink-2">
+                {#if $queryImage.text}"{$queryImage.text}" · {/if}More like {$queryImage.files.length + $queryImage.imageIds.length} · Less like {$queryImage.negativeFiles.length + $queryImage.negativeImageIds.length}
+              </span>
               <button
                 type="button"
                 data-query-image-clear
                 aria-label="Clear image query"
+                title="Clear the reference images and go to the Library"
                 onclick={() => {
                   clearQueryImage();
                   setLibrary();
@@ -459,7 +460,10 @@
             {/if}
           {/if}
         </div>
-        {#if hasSearchChrome($mode.mode)}<QuickRow />{/if}
+        {#if hasSearchChrome($mode.mode)}
+          <BlendStatus />
+          <QuickRow />
+        {/if}
         <label class="hidden sm:flex items-center gap-2 ml-auto">
           Size
           <input type="range" data-thumb-size min={THUMB_SIZE.min} max={THUMB_SIZE.max} step="10" bind:value={$thumbSize} aria-label="Thumbnail size" class="w-20 accent-ink" />

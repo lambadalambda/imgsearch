@@ -34,8 +34,26 @@ await page.route('**/api/**', route => {
 const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 const preview = () => page.locator('[data-blend-preview]');
 const apply = async () => {
-  await Promise.all([page.waitForResponse('**/api/search/by-image?*'), page.getByRole('button', { name: /^(Search|Apply) Blend$/ }).click()]);
+  await Promise.all([page.waitForResponse('**/api/search/by-image?*'), submitButton().click()]);
   await settle();
+};
+const text = () => page.getByRole('searchbox');
+const submitButton = () => page.locator('[data-blend-submit]');
+const chip = i => page.locator('[data-blend-chip]').nth(i - 1);
+const roleOf = i => chip(i).getAttribute('data-blend-role');
+const openChip = async i => { if (await chip(i).getAttribute('aria-expanded') !== 'true') await chip(i).click(); };
+const closeChip = () => page.keyboard.press('Escape');
+const setRole = async (i, role) => {
+  await openChip(i);
+  await page.locator('[data-blend-popover]').getByRole('button', { name: role === 'avoid' ? 'Less like this' : 'More like this', exact: true }).click();
+  await closeChip();
+};
+const removeRef = async i => { await openChip(i); await page.getByRole('button', { name: `Remove reference ${i}`, exact: true }).click(); };
+// Drop the applied query or the unsent draft, then go to the Library.
+const cancel = async () => {
+  if (await page.locator('[data-query-image-clear]').count()) await page.locator('[data-query-image-clear]').click();
+  else if (await page.locator('[data-blend-discard]').count()) await page.locator('[data-blend-discard]').click();
+  await page.locator('[data-rail-item="library"]').click();
 };
 try {
   await page.goto(server.resolvedUrls.local[0]);
@@ -45,30 +63,47 @@ try {
   assert.equal(await preview().count(), 1);
   assert.equal(requests.length, 0);
   assert.equal(originals.length, 0);
-  await page.getByLabel('Steering text').fill('warm light');
+  await text().fill('warm light');
   await page.getByRole('slider', { name: 'Images / Text balance' }).fill('0.75');
   await apply();
   assert.match(requests[0], /name="image_id"\r\n\r\n\d+/);
   assert.doesNotMatch(requests[0], /name="file"/);
+  // Applied references are solid. A new one is marked as pending until Update
+  // results, marks its tile, and Discard removes it. Results do not move on desktop.
+  assert.equal(await chip(1).getAttribute('data-blend-pending'), null);
+  const gridTop = async () => (await page.locator('[data-results-grid]').boundingBox()).y;
+  const before = await gridTop();
+  await page.locator('[data-pin-action="blend"]').nth(1).click();
+  assert.equal(await chip(2).getAttribute('data-blend-pending'), 'true');
+  assert.match(await page.locator('[data-blend-pending-note]').innerText(), /1 change not applied/);
+  assert.equal(await page.locator('[data-pin-reference="use"]').count() >= 1, true);
+  if (viewport.width >= 1280) assert.equal(await gridTop(), before, 'adding a reference does not move the results');
+  assert.equal(requests.length, 1);
+  await page.locator('[data-blend-discard]').click();
+  assert.equal(await preview().count(), 1);
+  assert.equal(await page.locator('[data-blend-pending-note]').count(), 0);
   // Edit the draft while results remain tied to the last submission.
-  await page.getByLabel('Steering text').fill('unsent changes');
+  await text().fill('unsent changes');
   await page.getByRole('slider', { name: 'Images / Text balance' }).fill('0.25');
   const resultCards = page.locator('[data-pin-action="blend"]');
   await resultCards.nth(1).click();
   assert.equal(await preview().count(), 2);
   assert.equal(requests.length, 1);
+  // The same action again removes the reference; once more adds it back.
   await resultCards.nth(1).click();
-  await page.getByText('This image is already in Blend.', { exact: true }).waitFor();
+  assert.equal(await preview().count(), 1);
+  await resultCards.nth(1).click();
   assert.equal(await preview().count(), 2);
-  await page.getByRole('button', { name: 'Browse Library to add more' }).click();
+  assert.equal(requests.length, 1);
+  await page.locator('[data-rail-item="library"]').click();
   await page.locator('[data-pin-action="blend"]').nth(2).click();
-  assert.equal(await page.getByLabel('Steering text').inputValue(), 'unsent changes');
+  assert.equal(await text().inputValue(), 'unsent changes');
   assert.equal(await page.getByRole('slider', { name: 'Images / Text balance' }).inputValue(), '0.25');
   assert.equal(requests.length, 1);
   // Mixed request and removal.
   await page.locator('input[type=file][accept="image/*"]').setInputFiles({ name: 'extra.png', mimeType: 'image/png', buffer: Buffer.from('ref') });
   assert.equal(await preview().count(), 4);
-  await page.getByRole('button', { name: 'Remove reference 2', exact: true }).click();
+  await removeRef(2);
   await apply();
   assert.equal((requests[1].match(/name="image_id"/g) || []).length, 2);
   assert.equal((requests[1].match(/name="file";/g) || []).length, 1);
@@ -76,8 +111,8 @@ try {
   assert.match(requests[1], /0.25/);
   // Lightbox action also edits only the draft.
   await page.locator('[data-pin-media-type="image"] [data-pin-media]').nth(3).click();
-  await page.locator('[data-lightbox-more]').click();
-  await page.locator('[data-lightbox]').getByRole('button', { name: 'Add to Blend', exact: true }).click();
+  await page.locator('[data-lightbox-action="blend"]').click();
+  await page.keyboard.press('Escape');
   await page.locator('[data-lightbox]').waitFor({ state: 'detached' });
   assert.equal(await preview().count(), 4);
   assert.equal(requests.length, 2);
@@ -103,33 +138,33 @@ try {
   }
   await page.getByRole('searchbox').fill('unsent search text');
   // Views with no SearchBar must return to Library with the same unsent draft.
-  await page.getByRole('button', { name: 'Remove reference 1', exact: true }).click();
+  await removeRef(1);
   for (const view of ['collection&collection_id=1', 'duplicates']) {
     await page.evaluate(view => {
       history.pushState(null, '', `?view=${view}`);
       dispatchEvent(new PopStateEvent('popstate'));
     }, view);
-    await page.getByRole('form', { name: 'Blend search' }).waitFor({ state: 'detached' });
+    await page.locator('[data-search-form]').waitFor({ state: 'detached' });
     if (view.startsWith('collection')) {
       await page.locator('[data-pin-action="blend"]').first().click();
     } else {
       await page.getByRole('button', { name: 'Open 2.jpg', exact: true }).click();
-      await page.locator('[data-lightbox-more]').click();
-      await page.locator('[data-lightbox]').getByRole('button', { name: 'Add to Blend', exact: true }).click();
+      await page.locator('[data-lightbox-action="blend"]').click();
     }
     await page.waitForURL(url => !url.search);
-    assert.equal(await page.getByRole('searchbox').inputValue(), 'unsent search text');
-    assert.equal(await page.getByLabel('Steering text').inputValue(), 'unsent changes');
+    assert.equal(await text().inputValue(), 'unsent search text');
     assert.equal(await page.getByRole('slider', { name: 'Images / Text balance' }).inputValue(), '0.25');
     assert.equal(await preview().count(), 8);
-    await page.getByRole('button', { name: 'Remove reference 8', exact: true }).click();
+    await removeRef(8);
   }
   const video = page.locator('[data-pin-media-type="video"]');
   await video.waitFor();
   assert.equal(await video.locator('[data-pin-action="blend"]').count(), 1);
-  await page.getByRole('button', { name: 'Cancel Blend' }).click();
+  await cancel();
   await video.locator('[data-pin-action="blend"]').click();
+  await openChip(1);
   await page.getByText('Uses this video frame', { exact: true }).waitFor();
+  await closeChip();
   await apply();
   assert.match(requests.at(-1), /name="image_id"\r\n\r\n100/);
   assert.deepEqual(errors, []);

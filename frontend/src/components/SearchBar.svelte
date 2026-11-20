@@ -1,86 +1,80 @@
 <script lang="ts">
-  import { untrack } from "svelte";
-  import { mode, setLibrary, setQuery, submitBlend, blendDraft, resetBlendDraft } from "../lib/stores";
+  import { mode, queryImage, setLibrary, setQuery, submitBlend, blendDraft, blendChanges, type BlendRole } from "../lib/stores";
   import Icon from "./Icon.svelte";
 
-  let pickerEl: HTMLInputElement;
+  const MAX_REFERENCES = 8;
+  const MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
+  const POPOVER_WIDTH_PX = 256;
 
+  let pickerEl: HTMLInputElement;
+  let formEl: HTMLFormElement | undefined = $state();
   let inputEl: HTMLInputElement | undefined = $state();
 
-  // Mirror URL-driven text searches, but retain unsent input in an open Blend.
-  // Only mode changes should run this effect.
+  // References sit in the search field as thumbnails. With references, the
+  // text steers the Blend; without them it is a plain text search.
+  const hasReferences = $derived($blendDraft.references.length > 0);
+  const applied = $derived($mode.mode === "byimage" && $queryImage !== null);
+  // "Update results" shows when submitting would change what the results show.
+  const needsUpdate = $derived(hasReferences && (!applied || $blendChanges.count > 0));
+
+  let previews = $state<string[]>([]);
   $effect(() => {
-    const current = $mode;
-    untrack(() => {
-      if ($blendDraft.open) return;
-      if (
-        current.mode === "search" &&
-        current.query !== undefined &&
-        current.query !== $blendDraft.searchValue
-      ) {
-        $blendDraft.searchValue = current.query;
-      } else if (current.mode !== "search" && $blendDraft.searchValue !== "") {
-        $blendDraft.searchValue = "";
-      }
-    });
-  });
-
-  function submit(event: SubmitEvent) {
-    event.preventDefault();
-    const next = $blendDraft.searchValue.trim();
-    if (next) {
-      setQuery(next);
-    } else {
-      setLibrary();
-    }
-    inputEl?.blur();
-  }
-
-  function clear() {
-    $blendDraft.searchValue = "";
-    setLibrary();
-    inputEl?.focus();
-  }
-
-  let dragOver = $state(false);
-  $effect(() => {
-    const urls = $blendDraft.references.map(ref => ref.file ? URL.createObjectURL(ref.file) : ref.previewUrl ?? "");
+    const urls = $blendDraft.references.map((ref) => (ref.file ? URL.createObjectURL(ref.file) : ref.previewUrl ?? ""));
     previews = urls;
     return () => urls.forEach((url) => { if (url.startsWith("blob:")) URL.revokeObjectURL(url); });
   });
-  let previews = $state<string[]>([]);
 
-  function applyBlend(event?: SubmitEvent) {
-    event?.preventDefault();
+  function applyBlend() {
     try {
-      submitBlend($blendDraft.references, $blendDraft.steering, $blendDraft.textWeight);
-      $blendDraft.error = "";
+      submitBlend($blendDraft.references, $blendDraft.text, $blendDraft.textWeight);
     } catch (cause) {
       $blendDraft.error = cause instanceof Error ? cause.message : String(cause);
     }
   }
 
+  function submit(event: SubmitEvent) {
+    event.preventDefault();
+    openIndex = null;
+    if (hasReferences) {
+      applyBlend();
+    } else {
+      const next = $blendDraft.text.trim();
+      $blendDraft.error = "";
+      if (next) setQuery(next);
+      else setLibrary();
+    }
+    inputEl?.blur();
+  }
+
+  function clear() {
+    $blendDraft.text = "";
+    // With references the cleared text is one more unsent edit.
+    if (!hasReferences) setLibrary();
+    inputEl?.focus();
+  }
+
   function addReferences(files: (File | Blob)[]) {
     if (!files.length) return;
-    const next = [...$blendDraft.references, ...files.map(file => ({ file, name: file instanceof File ? file.name : "pasted image" }))];
-    if (next.length > 8) { $blendDraft.error = "Choose up to 8 reference images."; return; }
-    if (next.reduce((sum, ref) => sum + (ref.file?.size ?? 0), 0) > 64 * 1024 * 1024) {
+    const next = [...$blendDraft.references, ...files.map((file) => ({ file, name: file instanceof File ? file.name : "pasted image" }))];
+    if (next.length > MAX_REFERENCES) { $blendDraft.error = "Choose up to 8 reference images."; return; }
+    if (next.reduce((sum, ref) => sum + (ref.file?.size ?? 0), 0) > MAX_UPLOAD_BYTES) {
       $blendDraft.error = "Reference images must total 64 MiB or less."; return;
     }
-    const initialSingle = !$blendDraft.open && next.length === 1;
+    // One image into an empty field is "search by this image": run it at once.
+    // While a Blend is applied, a new image is a draft edit like any other.
+    const searchNow = !hasReferences && !applied && next.length === 1;
     $blendDraft.references = next;
-    $blendDraft.open = true;
     $blendDraft.error = "";
-    if (initialSingle) applyBlend();
+    if (searchNow) applyBlend();
   }
 
   function imageFilesFrom(transfer: DataTransfer | null): File[] {
     if (!transfer) return [];
-    const files = Array.from(transfer.files ?? []).filter(file => file.type.startsWith("image/"));
+    const files = Array.from(transfer.files ?? []).filter((file) => file.type.startsWith("image/"));
     if (files.length) return files;
     return Array.from(transfer.items ?? [])
-      .filter(item => item.kind === "file" && item.type.startsWith("image/"))
-      .map(item => item.getAsFile()).filter((file): file is File => !!file);
+      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      .map((item) => item.getAsFile()).filter((file): file is File => !!file);
   }
 
   function handlePaste(event: ClipboardEvent) {
@@ -90,6 +84,7 @@
     addReferences(files);
   }
 
+  let dragOver = $state(false);
   function handleDragOver(event: DragEvent) {
     if (!event.dataTransfer?.types?.includes("Files")) return;
     event.preventDefault();
@@ -105,18 +100,72 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
-    if (event.key !== "Escape" || event.isComposing || !$blendDraft.searchValue) return;
+    if (event.key !== "Escape" || event.isComposing || !$blendDraft.text) return;
     event.preventDefault();
     event.stopPropagation();
     clear();
   }
+
+  // One reference's details: a larger preview, its role and Remove.
+  let openIndex = $state<number | null>(null);
+  let popoverLeft = $state(0);
+  const openReference = $derived(openIndex === null ? undefined : $blendDraft.references[openIndex]);
+
+  function toggleReference(index: number, chip: HTMLElement) {
+    if (openIndex === index) { openIndex = null; return; }
+    const form = formEl?.getBoundingClientRect();
+    const left = chip.getBoundingClientRect().left - (form?.left ?? 0);
+    // Keep the popover inside the viewport on phones.
+    popoverLeft = Math.max(0, Math.min(left, window.innerWidth - POPOVER_WIDTH_PX - 8 - (form?.left ?? 0)));
+    openIndex = index;
+  }
+
+  function setRole(index: number, role: BlendRole) {
+    $blendDraft.references = $blendDraft.references.map((ref, i) => (i === index ? { ...ref, role } : ref));
+    $blendDraft.error = "";
+  }
+
+  function remove(index: number) {
+    $blendDraft.references = $blendDraft.references.filter((_, i) => i !== index);
+    $blendDraft.error = "";
+    openIndex = null;
+    inputEl?.focus();
+  }
+
+  $effect(() => {
+    if (openIndex === null) return;
+    if (!openReference) { openIndex = null; return; }
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-blend-popover], [data-blend-chip]")) return;
+      openIndex = null;
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      const chip = formEl?.querySelectorAll<HTMLElement>("[data-blend-chip]")[openIndex ?? 0];
+      openIndex = null;
+      chip?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  });
+
+  const roleLabel = (role: BlendRole | undefined) => (role === "avoid" ? "Less like this" : "More like this");
+  const roleBtn = "min-h-9 px-2 rounded-lg border text-[12.5px] font-medium cursor-pointer";
 </script>
 
-<!-- Rendered inside the top bar: the form is a flex item, the Blend panel takes a full row below it. -->
+<!-- Rendered inside the top bar. Images can be chosen, pasted or dropped.
+     A phone has no room for references beside the text, so they and the
+     submit button take a second row there while references exist. -->
 <form
+  bind:this={formEl}
   onpaste={handlePaste}
   data-search-form
-  class="flex-1 min-w-0 sm:min-w-[260px] max-w-[820px] h-11 sm:h-10 flex items-center gap-1 pl-2.5 pr-1 bg-surface border rounded-[10px] focus-within:border-ink {dragOver
+  class="relative flex-1 min-w-0 sm:min-w-[260px] max-w-[820px] min-h-11 sm:min-h-0 sm:h-10 flex flex-wrap sm:flex-nowrap items-center gap-x-1 pl-2.5 pr-1 bg-surface border rounded-[10px] focus-within:border-ink {dragOver
     ? 'border-accent border-dashed'
     : 'border-line'}"
   onsubmit={submit}
@@ -125,20 +174,42 @@
   ondrop={handleDrop}
 >
   <Icon name="search" class="w-[18px] h-[18px] shrink-0 text-muted-2" />
+  {#if hasReferences}
+    <div data-blend-references role="group" aria-label="Reference images" class="scroll-x-soft flex items-center gap-1 overflow-x-auto py-1 order-last flex-1 min-w-0 sm:order-none sm:flex-none sm:shrink-0 sm:max-w-[55%]">
+      {#each $blendDraft.references as reference, i (i)}
+        {@const avoid = reference.role === "avoid"}
+        {@const pending = $blendChanges.pending[i]}
+        <button
+          type="button"
+          data-blend-chip
+          data-blend-role={avoid ? "avoid" : "use"}
+          data-blend-pending={pending ? "true" : undefined}
+          aria-label={`Reference ${i + 1}: ${roleLabel(reference.role)}, ${reference.name}${pending ? ", not applied yet" : ""}`}
+          aria-expanded={openIndex === i}
+          title={`${roleLabel(reference.role)}: ${reference.name}${pending ? " (not applied yet)" : ""}`}
+          onclick={(event) => toggleReference(i, event.currentTarget)}
+          class="relative shrink-0 w-8 h-8 rounded-[7px] overflow-hidden border-2 cursor-pointer {avoid ? 'border-bad' : 'border-moss'} {pending ? 'border-dashed' : ''}"
+        >
+          <img data-blend-preview src={previews[i]} alt="" class="w-full h-full object-cover {avoid ? 'grayscale' : ''}" />
+          <span aria-hidden="true" class="absolute right-0 bottom-0 grid place-items-center w-3 h-3 rounded-tl text-[10px] leading-none font-bold text-white {avoid ? 'bg-bad' : 'bg-moss'}">{avoid ? "−" : "+"}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
   <input
     id="atelier-search"
     bind:this={inputEl}
     type="text"
     enterkeyhint="search"
     role="searchbox"
-    aria-label="Search library"
+    aria-label={hasReferences ? "Search text to steer the reference images" : "Search library"}
     autocomplete="off"
-    placeholder="Search descriptions…"
-    bind:value={$blendDraft.searchValue}
+    placeholder={hasReferences ? "Add words to steer…" : "Search descriptions…"}
+    bind:value={$blendDraft.text}
     onkeydown={handleKeydown}
-    class="flex-1 min-w-0 h-full bg-transparent border-0 outline-none text-ink text-base sm:text-sm placeholder:text-muted-2"
+    class="flex-1 min-w-0 h-11 sm:h-full bg-transparent border-0 outline-none text-ink text-base sm:text-sm placeholder:text-muted-2"
   />
-  {#if $blendDraft.searchValue}
+  {#if $blendDraft.text}
     <button type="button" class="inline-grid place-items-center shrink-0 w-11 h-11 sm:w-9 sm:h-9 text-muted rounded-lg cursor-pointer hover:bg-bg-2 hover:text-ink" aria-label="Clear search" onclick={clear}>
       <Icon name="close" class="w-[14px] h-[14px]" />
     </button>
@@ -151,59 +222,60 @@
     aria-label="Choose image to search"
     class="hidden"
     onchange={() => {
-      addReferences(Array.from(pickerEl.files ?? []).filter(file => file.type.startsWith("image/")));
+      addReferences(Array.from(pickerEl.files ?? []).filter((file) => file.type.startsWith("image/")));
       pickerEl.value = "";
     }}
   />
   <button
     type="button"
     class="shrink-0 inline-flex items-center justify-center gap-1.5 h-11 min-w-11 sm:h-8 sm:min-w-0 px-2.5 rounded-lg text-[13px] text-muted cursor-pointer hover:bg-bg-2 hover:text-ink"
-    aria-label={$blendDraft.open ? "Add images" : "Search by image"}
+    aria-label={hasReferences ? "Add images" : "Search by image"}
     title="Search by image: choose, paste or drop"
     onclick={() => pickerEl.click()}
   >
     <Icon name="image" class="w-[17px] h-[17px]" />
-    <span class="hidden lg:inline">{$blendDraft.open ? "Add images" : "Image"}</span>
+    <span class="hidden lg:inline {hasReferences ? 'lg:hidden' : ''}">Image</span>
   </button>
+  {#if hasReferences}
+    <button
+      type="submit"
+      data-blend-submit
+      class="order-last sm:order-none shrink-0 h-9 sm:h-8 px-3 mb-1 sm:mb-0 rounded-lg text-[13px] font-semibold whitespace-nowrap cursor-pointer {needsUpdate ? 'bg-accent text-white' : 'bg-bg-2 text-ink'}"
+    >
+      {#if needsUpdate}
+        Update<span class="hidden sm:inline">&nbsp;results</span>{$blendChanges.count ? ` (${$blendChanges.count})` : ""}
+      {:else}
+        Search
+      {/if}
+    </button>
+  {/if}
+
+  {#if openReference && openIndex !== null}
+    {@const index = openIndex}
+    <div
+      data-blend-popover
+      role="dialog"
+      aria-label={`Reference ${index + 1}`}
+      class="absolute top-[calc(100%+6px)] z-30 p-3 bg-surface border border-line-2 rounded-xl shadow-elev text-ink"
+      style:left={`${popoverLeft}px`}
+      style:width={`${POPOVER_WIDTH_PX}px`}
+    >
+      <div class="flex gap-3">
+        <img src={previews[index]} alt="" class="w-[72px] h-[72px] shrink-0 rounded-lg object-cover bg-bg-2" />
+        <div class="min-w-0 text-[12.5px]">
+          <p class="m-0 font-medium line-clamp-2 [-webkit-box-orient:vertical] overflow-hidden [overflow-wrap:anywhere]">{openReference.name}</p>
+          {#if openReference.mediaType === "video"}<p class="m-0 mt-1 text-muted">Uses this video frame</p>{/if}
+          {#if $blendChanges.pending[index]}<p class="m-0 mt-1 text-accent">Not applied yet</p>{/if}
+        </div>
+      </div>
+      <div role="group" aria-label={`Reference ${index + 1} role`} class="grid grid-cols-2 gap-1.5 mt-3">
+        <button type="button" aria-pressed={openReference.role !== "avoid"} onclick={() => setRole(index, "use")}
+          class="{roleBtn} {openReference.role !== 'avoid' ? 'bg-moss border-moss text-white' : 'border-line-2'}">More like this</button>
+        <button type="button" aria-pressed={openReference.role === "avoid"} onclick={() => setRole(index, "avoid")}
+          class="{roleBtn} {openReference.role === 'avoid' ? 'bg-bad border-bad text-white' : 'border-line-2'}">Less like this</button>
+      </div>
+      <button type="button" aria-label={`Remove reference ${index + 1}`} onclick={() => remove(index)}
+        class="{roleBtn} w-full mt-1.5 border-line-2 hover:border-ink">Remove</button>
+    </div>
+  {/if}
 </form>
-{#if $blendDraft.open || $blendDraft.error}
-<div class="basis-full order-last">
-  {#if $blendDraft.error && !$blendDraft.open}
-    <p role="status" class="max-w-[820px] m-0 text-sm text-bad">{$blendDraft.error}</p>
-  {/if}
-  {#if $blendDraft.open}
-    <form onsubmit={applyBlend} onpaste={handlePaste} ondragover={handleDragOver} ondrop={handleDrop}
-      class="max-w-[820px] max-h-[60dvh] overflow-y-auto p-3 bg-surface border border-line rounded-2xl shadow-card" aria-label="Blend search">
-      <div class="flex items-center justify-between gap-2">
-        <h2 class="text-sm font-semibold">Blend</h2>
-        <button type="button" class="min-h-11 px-3 text-sm text-muted cursor-pointer" onclick={() => { resetBlendDraft(); setLibrary(); }}>Cancel Blend</button>
-      </div>
-      <p class="text-xs text-muted">1–8 references, up to 64 MiB total. Use steers toward a reference. Avoid steers away. Uploaded references are not added to your library.</p>
-      <button type="button" class="min-h-11 text-sm text-accent cursor-pointer" onclick={setLibrary}>Browse Library to add more</button>
-      <div class="flex flex-wrap gap-2 my-2">
-        {#each $blendDraft.references as reference, i}
-          <div class="relative">
-            <img data-blend-preview src={previews[i]} alt={reference.name} class="w-20 h-20 object-cover rounded-lg border border-line" />
-            {#if reference.mediaType === "video"}<p class="text-xs text-muted">Uses this video frame</p>{/if}
-            <select aria-label={`Reference ${i + 1} role`} value={reference.role ?? "use"}
-              class="w-full min-h-11 mt-1 rounded-lg border border-line bg-bg text-ink"
-              onchange={(event) => { $blendDraft.references = $blendDraft.references.map((ref, index) => index === i ? { ...ref, role: event.currentTarget.value as "use" | "avoid" } : ref); $blendDraft.error = ""; }}>
-              <option value="use">Use</option><option value="avoid">Avoid</option>
-            </select>
-            <button type="button" aria-label={`Remove reference ${i + 1}`} class="absolute right-0 top-0 w-11 h-11 rounded-lg bg-surface/90 text-ink cursor-pointer" onclick={() => { $blendDraft.references = $blendDraft.references.filter((_, index) => index !== i); $blendDraft.error = ""; }}>×</button>
-          </div>
-        {/each}
-      </div>
-      <label for="blend-text" class="block text-sm">Steering text <span class="text-muted">(optional)</span></label>
-      <input id="blend-text" type="text" bind:value={$blendDraft.steering} placeholder="For example, warm evening light" class="w-full min-h-11 px-3 mt-1 border border-line rounded-lg bg-bg text-ink" />
-      <label for="blend-balance" class="block mt-3 text-sm">Images / Text balance</label>
-      <div class="flex justify-between text-xs text-muted"><span>Images</span><span>Text {Math.round($blendDraft.textWeight * 100)}%</span></div>
-      <input id="blend-balance" type="range" min="0" max="1" step="0.05" bind:value={$blendDraft.textWeight} disabled={!$blendDraft.steering.trim()} aria-valuetext={`${Math.round((1 - $blendDraft.textWeight) * 100)}% images, ${Math.round($blendDraft.textWeight * 100)}% text`} class="w-full min-h-11 accent-accent" />
-      <p class="text-xs text-muted">{$blendDraft.steering.trim() ? "Balance applies to the image group and text." : "Add text to enable the balance control. Only images are used now."}</p>
-      {#if $blendDraft.references.length && !$blendDraft.references.some(ref => ref.role !== "avoid") && !$blendDraft.steering.trim()}<p class="text-sm text-muted">Add a Use reference or text before applying Blend.</p>{/if}
-      <p role="status" class="text-sm text-bad">{$blendDraft.error}</p>
-      <button type="submit" disabled={!$blendDraft.references.length || (!$blendDraft.references.some(ref => ref.role !== "avoid") && !$blendDraft.steering.trim())} class="min-h-11 px-4 mt-2 rounded-full bg-accent-soft text-accent font-semibold cursor-pointer disabled:opacity-50">{$mode.mode === "byimage" ? "Apply Blend" : "Search Blend"}</button>
-    </form>
-  {/if}
-</div>
-{/if}
