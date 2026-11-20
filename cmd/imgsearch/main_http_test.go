@@ -14,7 +14,9 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 
+	"imgsearch/internal/apitokens"
 	"imgsearch/internal/app"
+	"imgsearch/internal/db"
 	"imgsearch/internal/vectorindex/bruteforce"
 )
 
@@ -114,7 +116,7 @@ func TestServerMuxServesUIAndMedia(t *testing.T) {
 }
 
 func TestServerMuxAPIRoutesRequireTokenWhenConfigured(t *testing.T) {
-	h := withAPISecurity(newUnavailableAPIHandler(), "secret-token")
+	h := withAPISecurity(newUnavailableAPIHandler(), "secret-token", nil)
 
 	unauthReq := httptest.NewRequest(http.MethodGet, "/api/live", nil)
 	unauthRR := httptest.NewRecorder()
@@ -144,7 +146,7 @@ func TestServerMuxAPIRoutesRequireTokenWhenConfigured(t *testing.T) {
 }
 
 func TestServerMuxWebRequestsSetAuthCookieWhenConfigured(t *testing.T) {
-	h := withAPISecurity(newUnavailableAPIHandler(), "secret-token")
+	h := withAPISecurity(newUnavailableAPIHandler(), "secret-token", nil)
 
 	rootReq := httptest.NewRequest(http.MethodGet, "/", nil)
 	rootRR := httptest.NewRecorder()
@@ -169,7 +171,7 @@ func TestServerMuxWebRequestsSetAuthCookieWhenConfigured(t *testing.T) {
 }
 
 func TestServerMuxDoesNotRequireTokenWhenNotConfigured(t *testing.T) {
-	h := withAPISecurity(newUnavailableAPIHandler(), "")
+	h := withAPISecurity(newUnavailableAPIHandler(), "", nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/live", nil)
 	rr := httptest.NewRecorder()
@@ -180,49 +182,28 @@ func TestServerMuxDoesNotRequireTokenWhenNotConfigured(t *testing.T) {
 	}
 }
 
-func TestServerMuxDefaultAPIKeyAuthenticatesWhenConfigured(t *testing.T) {
-	h := withAPISecurity(newUnavailableAPIHandler(), defaultAPIKey)
-
-	unauthReq := httptest.NewRequest(http.MethodGet, "/api/live", nil)
-	unauthRR := httptest.NewRecorder()
-	h.ServeHTTP(unauthRR, unauthReq)
-	if unauthRR.Code != http.StatusUnauthorized {
-		t.Fatalf("expected unauthorized without header: got=%d", unauthRR.Code)
-	}
-
-	authReq := httptest.NewRequest(http.MethodGet, "/api/live", nil)
-	authReq.Header.Set("X-Imgsearch-API-Key", defaultAPIKey)
-	authRR := httptest.NewRecorder()
-	h.ServeHTTP(authRR, authReq)
-	if authRR.Code != http.StatusServiceUnavailable {
-		t.Fatalf("expected handler reached with default key: got=%d want=%d", authRR.Code, http.StatusServiceUnavailable)
-	}
-}
-
-func TestValidateHTTPExposure(t *testing.T) {
-	if err := validateHTTPExposure("127.0.0.1:8080", "", true); err != nil {
-		t.Fatalf("loopback address should not require api key: %v", err)
-	}
-	if err := validateHTTPExposure("localhost:8080", "", false); err != nil {
-		t.Fatalf("localhost should not require api key: %v", err)
-	}
-	if err := validateHTTPExposure("0.0.0.0:8080", "", false); err == nil {
-		t.Fatalf("non-loopback address should require api key")
-	}
-	if err := validateHTTPExposure("0.0.0.0:8080", "secret-token", false); err != nil {
-		t.Fatalf("non-loopback address with api key should be allowed: %v", err)
-	}
-	if err := validateHTTPExposure(":8080", "", false); err == nil {
-		t.Fatalf("all-interface shorthand should require api key")
-	}
-	if err := validateHTTPExposure("[::1]:8080", "", false); err != nil {
-		t.Fatalf("ipv6 loopback should not require api key: %v", err)
-	}
-	if err := validateHTTPExposure("[::]:8080", "", false); err == nil {
-		t.Fatalf("ipv6 all-interface address should require api key")
-	}
-	if err := validateHTTPExposure("0.0.0.0:8080", defaultAPIKey, true); err == nil {
-		t.Fatalf("non-loopback address should reject built-in development api key")
+func TestAPIExposureWarnings(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		addr       string
+		credential bool
+		want       []string
+	}{
+		{"open on loopback is a notice", "127.0.0.1:8080", false, []string{"API is open"}},
+		{"closed on loopback is quiet", "localhost:8080", true, nil},
+		{"open on all interfaces is a warning", "0.0.0.0:8080", false, []string{"WARNING: API is open on 0.0.0.0:8080", "WARNING: the UI gives each visitor a cookie"}},
+		{"closed on all interfaces still warns about the UI cookie", ":8080", true, []string{"WARNING: the UI gives each visitor a cookie"}},
+		{"ipv6 loopback is loopback", "[::1]:8080", true, nil},
+	} {
+		got := apiExposureWarnings(c.addr, c.credential)
+		if len(got) != len(c.want) {
+			t.Fatalf("%s: got %d warnings %q, want %d", c.name, len(got), got, len(c.want))
+		}
+		for i, prefix := range c.want {
+			if !strings.HasPrefix(got[i], prefix) {
+				t.Fatalf("%s: warning %d = %q, want prefix %q", c.name, i, got[i], prefix)
+			}
+		}
 	}
 }
 
@@ -310,22 +291,63 @@ func TestHTTPServerTimeoutConstantsAreSane(t *testing.T) {
 	}
 }
 
-func TestResolveAPIKeyUsesDefaultWhenUnset(t *testing.T) {
-	apiKey, usingDefault := resolveAPIKey("   ")
-	if apiKey != defaultAPIKey {
-		t.Fatalf("api key: got=%q want=%q", apiKey, defaultAPIKey)
+func TestResolveAPIKeyIsEmptyWhenUnset(t *testing.T) {
+	if apiKey := resolveAPIKey("   "); apiKey != "" {
+		t.Fatalf("an unset api key must leave the API open: got=%q", apiKey)
 	}
-	if !usingDefault {
-		t.Fatalf("expected usingDefault=true when api key unset")
+	if apiKey := resolveAPIKey(" secret-token "); apiKey != "secret-token" {
+		t.Fatalf("api key: got=%q want=%q", apiKey, "secret-token")
 	}
 }
 
-func TestResolveAPIKeyKeepsExplicitValue(t *testing.T) {
-	apiKey, usingDefault := resolveAPIKey("secret-token")
-	if apiKey != "secret-token" {
-		t.Fatalf("api key: got=%q want=%q", apiKey, "secret-token")
+// The API is open by default. The first token from Settings closes it for
+// clients without a credential; the UI keeps working through its cookie.
+func TestServerMuxOpensByDefaultAndLocksWithFirstToken(t *testing.T) {
+	conn, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
 	}
-	if usingDefault {
-		t.Fatalf("expected usingDefault=false for explicit api key")
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := db.RunMigrations(context.Background(), conn); err != nil {
+		t.Fatalf("run migrations: %v", err)
+	}
+	tokens, err := apitokens.NewStore(context.Background(), conn)
+	if err != nil {
+		t.Fatalf("token store: %v", err)
+	}
+	h := withAPISecurity(newUnavailableAPIHandler(), "", tokens)
+	call := func(path string, prepare func(*http.Request)) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if prepare != nil {
+			prepare(req)
+		}
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+
+	if rr := call("/api/live", nil); rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("open API must reach the handler: got=%d", rr.Code)
+	}
+	pageCookies := call("/", nil).Result().Cookies()
+	if len(pageCookies) != 1 {
+		t.Fatalf("page load must mint one cookie while the API is open: %+v", pageCookies)
+	}
+
+	token, _, err := tokens.Create(context.Background(), "agent")
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	if rr := call("/api/live", nil); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("a token must close the API: got=%d", rr.Code)
+	}
+	if rr := call("/api/live", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) }); rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("the token must give access: got=%d", rr.Code)
+	}
+	if rr := call("/api/live", func(r *http.Request) { r.AddCookie(pageCookies[0]) }); rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a browser tab from before the token must keep access: got=%d", rr.Code)
+	}
+	if rr := call("/llms.txt", nil); rr.Code == http.StatusUnauthorized {
+		t.Fatalf("the API reference must stay open")
 	}
 }

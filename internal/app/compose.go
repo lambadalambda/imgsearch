@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"imgsearch/internal/apitokens"
 	"imgsearch/internal/collections"
 	"imgsearch/internal/embedder"
 	"imgsearch/internal/images"
@@ -66,6 +67,11 @@ type RuntimeOptions struct {
 	AnnotationsDisabled bool
 	// AnnotationModelLister lists a remote backend's models for the settings page.
 	AnnotationModelLister func(ctx context.Context, s settings.AnnotationSettings) ([]string, error)
+	// APITokens serves the token endpoints for the Settings page. Nil makes
+	// them answer 503.
+	APITokens *apitokens.Store
+	// APIKeyConfigured is true when an API key was set at startup.
+	APIKeyConfigured bool
 }
 
 type Runtime struct {
@@ -214,6 +220,9 @@ func NewRuntime(opts RuntimeOptions) (*Runtime, error) {
 		AnnotationsDisabled: opts.AnnotationsDisabled,
 		ListModels:          opts.AnnotationModelLister,
 	})
+	tokenHandler := apitokens.NewHandler(&apitokens.Handler{Store: opts.APITokens, EnvKey: opts.APIKeyConfigured})
+	mux.Handle("/api/tokens", tokenHandler)
+	mux.Handle("/api/tokens/", tokenHandler)
 	mux.Handle("/api/settings", settingsHandler)
 	mux.Handle("/api/settings/", settingsHandler)
 	mux.Handle("/api/search/", search.NewHandler(&search.Handler{

@@ -22,7 +22,6 @@ type runtimeConfig struct {
 	ModeFlag              string
 	Mode                  runtimeMode
 	ResolvedAPIKey        string
-	UsingDefaultAPIKey    bool
 	AnnotationModeWarning string
 	EmbedderAssetWarning  string
 	LoadAnnotator         bool
@@ -162,7 +161,7 @@ func registerRuntimeFlags(fs *flag.FlagSet, cfg *runtimeConfig) {
 	fs.BoolVar(&cfg.ShowVersion, "version", false, "print version, commit, and build date, then exit")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "data directory")
 	fs.StringVar(&cfg.Addr, "addr", cfg.Addr, "http listen address")
-	fs.StringVar(&cfg.APIKey, "api-key", cfg.APIKey, "API key required for /api/* requests (falls back to built-in development default when unset)")
+	fs.StringVar(&cfg.APIKey, "api-key", cfg.APIKey, "API key required for /api/* and /media/* requests (unset: the API is open unless a token exists in Settings)")
 	fs.StringVar(&cfg.ModeFlag, "mode", cfg.ModeFlag, "process mode: all, api, or worker")
 	fs.IntVar(&cfg.WorkerBatchSize, "worker-batch-size", cfg.WorkerBatchSize, "number of jobs to claim per batch (1 disables batching)")
 	fs.IntVar(&cfg.VideoFrameCount, "video-frame-count", cfg.VideoFrameCount, "number of uniformly sampled frames to extract per uploaded video")
@@ -225,12 +224,7 @@ func (cfg *runtimeConfig) Resolve() error {
 		return fmt.Errorf("invalid transcribe-cpp-backend %q", cfg.TranscribeCPPBackend)
 	}
 	cfg.Mode = mode
-	cfg.ResolvedAPIKey, cfg.UsingDefaultAPIKey = resolveAPIKey(cfg.APIKey)
-	if cfg.Mode.startsHTTP() {
-		if err := validateHTTPExposure(cfg.Addr, cfg.ResolvedAPIKey, cfg.UsingDefaultAPIKey); err != nil {
-			return fmt.Errorf("configure api security: %w", err)
-		}
-	}
+	cfg.ResolvedAPIKey = resolveAPIKey(cfg.APIKey)
 	if cfg.LlamaNativeDimensions <= 0 {
 		return fmt.Errorf("configure embedder dimensions: llama-cpp-native dimensions must be positive")
 	}

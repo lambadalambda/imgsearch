@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"imgsearch/internal/apitokens"
 	"imgsearch/internal/app"
 	"imgsearch/internal/buildinfo"
 	"imgsearch/internal/db"
@@ -28,7 +29,6 @@ import (
 const (
 	defaultHTTPReadHeaderTimeout = 5 * time.Second
 	defaultHTTPReadTimeout       = 30 * time.Second
-	defaultAPIKey                = "imgsearch-dev-default-api-key"
 	// WebSocket handlers manage per-message deadlines after upgrade.
 	defaultHTTPWriteTimeout    = 60 * time.Second
 	defaultHTTPIdleTimeout     = 120 * time.Second
@@ -51,11 +51,6 @@ func main() {
 	defer stopRoot()
 
 	mode := cfg.Mode
-	if mode.startsHTTP() {
-		if cfg.UsingDefaultAPIKey {
-			log.Printf("WARNING: using built-in default API key; set -api-key or IMGSEARCH_API_KEY for non-development use")
-		}
-	}
 	if cfg.EmbedderAssetWarning != "" {
 		log.Printf("WARNING: %s", cfg.EmbedderAssetWarning)
 	}
@@ -83,6 +78,10 @@ func main() {
 	}
 	sqlDB := dataRuntime.DB
 	index := dataRuntime.Index
+	apiTokens, err := apitokens.NewStore(rootCtx, sqlDB)
+	if err != nil {
+		log.Fatalf("load api tokens: %v", err)
+	}
 	dataRuntimeOwned := false
 	defer func() {
 		if !dataRuntimeOwned {
@@ -346,6 +345,8 @@ func main() {
 		annotationStatus = annotationStatusFunc(annotationResolver, sqlDB, annotationDefaults, nativeAnnotatorPinned, pinnedAnnotatorModelPath)
 	}
 	runtime, err := app.NewRuntime(app.RuntimeOptions{
+		APITokens:                  apiTokens,
+		APIKeyConfigured:           cfg.ResolvedAPIKey != "",
 		Data:                       dataRuntime,
 		DataDir:                    cfg.DataDir,
 		ModelID:                    modelID,
@@ -401,7 +402,7 @@ func main() {
 	}
 
 	if mode.startsHTTP() {
-		handler := withAPISecurity(runtime.Mux, cfg.ResolvedAPIKey)
+		handler := withAPISecurity(runtime.Mux, cfg.ResolvedAPIKey, apiTokens)
 		server := configuredHTTPServer(cfg.Addr, handler)
 		log.Printf(
 			"http limits read_header_timeout=%s read_timeout=%s write_timeout=%s idle_timeout=%s max_header_bytes=%d",
@@ -412,10 +413,8 @@ func main() {
 			server.MaxHeaderBytes,
 		)
 		log.Printf("listening on http://%s", cfg.Addr)
-		if !isLoopbackListenAddress(cfg.Addr) {
-			log.Printf(
-				"WARNING: API auth cookie is minted for any visitor of the UI; anyone who can reach this address can use the /api/* routes. Place imgsearch behind a trusted reverse proxy with TLS, or use loopback-only bind (-addr 127.0.0.1:8080).",
-			)
+		for _, warning := range apiExposureWarnings(cfg.Addr, cfg.ResolvedAPIKey != "" || apiTokens.Any()) {
+			log.Print(warning)
 		}
 		if err := serveHTTPWithShutdown(rootCtx, server); err != nil {
 			stopRoot()
@@ -469,12 +468,10 @@ func waitForWorkerShutdown(done <-chan struct{}, timeout time.Duration) {
 	}
 }
 
-func resolveAPIKey(raw string) (string, bool) {
-	apiKey := strings.TrimSpace(raw)
-	if apiKey != "" {
-		return apiKey, false
-	}
-	return defaultAPIKey, true
+// resolveAPIKey returns the startup API key. Empty means that no key is set:
+// the API is then open unless the owner creates a token in Settings.
+func resolveAPIKey(raw string) string {
+	return strings.TrimSpace(raw)
 }
 
 func configuredHTTPServer(addr string, handler http.Handler) *http.Server {
@@ -489,20 +486,32 @@ func configuredHTTPServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
-func withAPISecurity(handler http.Handler, apiKey string) http.Handler {
-	h := httputil.NewAPIAuthMiddleware(apiKey)(handler)
-	h = httputil.NewAPIKeyCookieMiddleware(apiKey)(h)
-	return h
+func withAPISecurity(handler http.Handler, apiKey string, tokens *apitokens.Store) http.Handler {
+	cfg := httputil.APIAuthConfig{APIKey: apiKey}
+	if tokens != nil {
+		cfg.Tokens = tokens
+		cfg.CookieSecret = tokens.CookieSecret()
+	}
+	auth := httputil.NewAPIAuth(cfg)
+	return auth.MintCookie(auth.Require(handler))
 }
 
-func validateHTTPExposure(addr string, apiKey string, usingDefaultAPIKey bool) error {
-	if isLoopbackListenAddress(addr) {
-		return nil
+// apiExposureWarnings describes who can use the API at startup. The API is
+// open by default; a startup key or a token from Settings closes it for
+// clients that do not load the UI.
+func apiExposureWarnings(addr string, credentialRequired bool) []string {
+	loopback := isLoopbackListenAddress(addr)
+	var warnings []string
+	switch {
+	case !credentialRequired && loopback:
+		warnings = append(warnings, "API is open: no API key or token is set. Create a token in Settings or set -api-key to require one.")
+	case !credentialRequired:
+		warnings = append(warnings, fmt.Sprintf("WARNING: API is open on %s: no API key or token is set, so anyone who can reach this address can read, change and delete the library. Create a token in Settings, set -api-key, or bind to loopback (-addr 127.0.0.1:8080).", addr))
 	}
-	if strings.TrimSpace(apiKey) == "" || usingDefaultAPIKey {
-		return fmt.Errorf("non-loopback listen address %q requires an explicit -api-key (or IMGSEARCH_API_KEY); built-in development key is not allowed", addr)
+	if !loopback {
+		warnings = append(warnings, "WARNING: the UI gives each visitor a cookie that the API accepts; anyone who can reach this address can use the /api/* routes through the UI. Place imgsearch behind a trusted reverse proxy with TLS and authentication, or use a loopback-only bind.")
 	}
-	return nil
+	return warnings
 }
 
 func isLoopbackListenAddress(addr string) bool {

@@ -15,15 +15,20 @@ func TestParseRuntimeConfigResolvesModeAndAPIKey(t *testing.T) {
 	if cfg.Mode != runtimeModeAPI {
 		t.Fatalf("mode: got=%q want=%q", cfg.Mode, runtimeModeAPI)
 	}
-	if cfg.ResolvedAPIKey != "secret-token" || cfg.UsingDefaultAPIKey {
-		t.Fatalf("unexpected api key resolution: key=%q default=%t", cfg.ResolvedAPIKey, cfg.UsingDefaultAPIKey)
+	if cfg.ResolvedAPIKey != "secret-token" {
+		t.Fatalf("unexpected api key resolution: key=%q", cfg.ResolvedAPIKey)
 	}
 }
 
-func TestParseRuntimeConfigRejectsExposedDefaultAPIKey(t *testing.T) {
-	_, err := parseRuntimeConfig([]string{"-addr", "0.0.0.0:8080"}, func(string) string { return "" })
-	if err == nil || !strings.Contains(err.Error(), "configure api security") {
-		t.Fatalf("expected api security error, got %v", err)
+// The API is open by default, also on a non-loopback address. Startup logs
+// a warning (see TestAPIExposureWarnings) instead of refusing to start.
+func TestParseRuntimeConfigAllowsExposedAddressWithoutAPIKey(t *testing.T) {
+	cfg, err := parseRuntimeConfig([]string{"-addr", "0.0.0.0:8080"}, func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("an exposed address without an api key must start: %v", err)
+	}
+	if cfg.ResolvedAPIKey != "" {
+		t.Fatalf("no api key must be invented: got=%q", cfg.ResolvedAPIKey)
 	}
 }
 
