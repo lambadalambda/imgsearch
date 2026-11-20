@@ -12,7 +12,7 @@ usage() {
   echo "optional env:"
   echo "  IMGSEARCH_IMPORT_API_KEY=<token> (uses X-Imgsearch-API-Key for local API requests)"
   echo "  IMGSEARCH_API_KEY=<token> (fallback if IMGSEARCH_IMPORT_API_KEY is unset)"
-  echo "  (if both are unset, importer uses built-in development key: imgsearch-dev-default-api-key)"
+  echo "  (if both are unset, the importer sends a placeholder key; a server with an open API ignores it)"
   echo "  IMGSEARCH_IMPORT_CONVERT=auto|never|vips (default: auto)"
   echo "  GIF imports require ffmpeg and are converted to MP4 unless conversion is disabled."
   echo "  IMGSEARCH_IMPORT_MAX_VIDEO_BYTES=<bytes> (default: 20971520, 20 MB)"

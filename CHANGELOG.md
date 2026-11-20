@@ -3,6 +3,8 @@
 All notable changes to this project are tracked in this file.
 
 ## Unreleased
+- feat(api): make the API open by default and add API tokens in Settings → API access. With no startup key and no token, `/api/*` and `/media/*` need no credential; the first token (or `-api-key`) makes one necessary for clients that do not load the UI. Tokens are stored hashed and shown once. **Behavior change:** the built-in development key is gone, and a non-loopback bind without a key now starts with a warning where it refused to start.
+- docs(api): serve an API reference for LLM agents and scripts at `/llms.txt`, linked from Settings.
 - feat(search): put Blend references in the search field as thumbnails. Add to Blend / Avoid in Blend are now More like this / Less like this on tiles and in the details panel, and they toggle. Unapplied references are dashed; Update results applies them and Discard restores the applied query. The search text is the steering text, and the balance control shows in the scope line only when it has an effect. The Blend draft panel is removed.
 - feat(ui): show item details in a panel docked beside the results on wide screens; phones keep a full-screen sheet. The panel clamps long descriptions to four lines with Show all (remembered on the device), lists similar items that open in the panel with a path back, adds Feed for videos and a full-screen view. Press / to focus search from any view.
 - feat(ui): replace the header, filter row, search bar and tag row with one top bar and one scope line. The desktop rail shows icons with labels on hover or focus, and Search is a rail item on phones only. The first result row starts about 100 px from the top on desktop.

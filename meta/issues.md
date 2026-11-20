@@ -58,3 +58,4 @@
   - [ ] [Replace the header, search bar and tag row with one top bar](issues/image-first-compact-shell.md)
   - [ ] [Show item details in a docked panel with similar items](issues/image-first-details-panel.md)
   - [ ] [Put Blend references in the search field as More/Less like this](issues/image-first-inline-references.md)
+- [ ] [Open the API by default and manage API tokens in Settings](issues/api-tokens-and-open-default.md)

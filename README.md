@@ -53,8 +53,8 @@ For 4chan thread imports, the script pulls full files from `i.4cdn.org` (not thu
 If 4chan rate-limits requests (`HTTP 429`), the importer retries with `Retry-After` support.
 If needed, tune retry behavior with `IMGSEARCH_IMPORT_HTTP_MAX_ATTEMPTS` and `IMGSEARCH_IMPORT_HTTP_RETRY_DELAY_SECONDS`.
 By default, 4chan media downloads are paced (about every 5 seconds with jitter) to reduce rate-limit spikes.
-`scripts/import_images.sh` / `mise run import-images` now sends an API key header by default.
-Set `IMGSEARCH_IMPORT_API_KEY` (or `IMGSEARCH_API_KEY`) to override the built-in development key.
+`scripts/import_images.sh` / `mise run import-images` sends an API key header.
+If the server requires a credential, set `IMGSEARCH_IMPORT_API_KEY` (or `IMGSEARCH_API_KEY`) to an API token or the startup key. An open server ignores the header.
 
 ### Import Media From a Fediverse Account
 
@@ -309,14 +309,15 @@ The same settings are available at `GET`/`PUT /api/settings`, and `POST /api/set
 `imgsearch` keeps a single trust boundary: the network address it binds to.
 
 - The default bind is loopback (`127.0.0.1:8080`). If you can reach the address, you are trusted to use both the UI and the API.
-- Any non-API page load mints an `imgsearch_api_key` cookie that the API auth middleware then accepts as equivalent to the configured API key. This is intentional: the UI is the only way to use the app, so locking the API behind a separate token from the UI would block the UI itself. The cookie is `HttpOnly`, `SameSite=Strict`, and `Secure` when served over TLS.
-- API clients that are not a browser (importers, scripts, `curl`) authenticate with `X-Imgsearch-API-Key: <token>` or `Authorization: Bearer <token>`. Both are honored independently of cookies.
-- Stored media under `/media/images/` and `/media/videos/` sits behind the same trust boundary as `/api/`: requests need the cookie or an API key header, and even authenticated directory paths answer `404` so the library can never be listed.
-- Binding to a non-loopback address (`-addr 0.0.0.0:8080` or a public hostname) requires an explicit strong API key via `-api-key` / `IMGSEARCH_API_KEY`; the built-in development key is rejected at startup, and a `WARNING` is logged that anyone who can reach the address can use the API.
+- **The API is open by default.** With no API key and no API token, `/api/*` and `/media/*` need no credential. This makes the API easy to use for scripts and LLM agents, and it means that a non-loopback bind (`-addr 0.0.0.0:8080`) exposes the full API, including upload, delete and settings, to everyone who can reach it. Startup logs a `WARNING` in that case; it no longer refuses to start.
+- **To require a credential**, create an API token in **Settings → API access**, or set a startup key with `-api-key` / `IMGSEARCH_API_KEY`. Then each API and media request must send a token or the key as `Authorization: Bearer <token>` or `X-Imgsearch-API-Key: <token>`. Tokens are stored as SHA-256 hashes, show in full only when created, and can be deleted in Settings. Deleting the last token opens the API again unless a startup key is set.
+- Each page load of the UI receives an `imgsearch_api_key` cookie that the API accepts, also when a credential is required. This is intentional: the UI must work without a token. The cookie is `HttpOnly`, `SameSite=Strict`, and `Secure` when served over TLS. It is signed with a secret that is stored in the database, so it survives restarts. As a result, tokens stop scripts that do not load the UI; they do not stop a person, or a script, that can load the UI.
+- Stored media under `/media/images/` and `/media/videos/` sits behind the same rules as `/api/`, and directory paths answer `404` so the library can never be listed.
+- `GET /llms.txt` is always open. It is the API reference for LLM agents and scripts, and it explains how to authenticate.
 - Settings saved from the UI, including a remote annotation server API key, are stored in plaintext in the local SQLite database under `./data`. Treat the data directory as sensitive.
-- If you expose the app beyond your own machine, put it behind a trusted reverse proxy that terminates TLS, enforces auth if needed, and exposes a stable hostname (the `Set-Cookie` is keyed to the configured API key, not the hostname, so a hostile same-origin page on the same hostname inherits the same trust).
+- If you expose the app beyond your own machine, put it behind a trusted reverse proxy that terminates TLS and enforces authentication. API tokens alone do not protect the UI.
 
-This is documented in `meta/issues/054-harden-ui-api-cookie-auth.md` so the trust boundary stays explicit.
+The cookie model is documented in `meta/issues/054-harden-ui-api-cookie-auth.md`; the open default and tokens are in `meta/issues/api-tokens-and-open-default.md`.
 
 ## Notes
 
@@ -326,10 +327,9 @@ This is documented in `meta/issues/054-harden-ui-api-cookie-auth.md` so the trus
 - The default WeMM embedding files and the default Gemma `e4b` annotator files are downloaded automatically on first run when missing.
 - Add `-enable-annotations=false` if you want to run the API without loading the Gemma annotation model.
 - Add `-mode=api` or `-mode=worker` if you want to split the HTTP server and background worker into separate processes.
-- `/api/*` routes are authenticated by default.
-- Set `-api-key <token>` (or `IMGSEARCH_API_KEY`) to use your own key; when unset, the server falls back to a built-in development key and logs a startup warning.
-- If you bind to a non-loopback address (for example `-addr 0.0.0.0:8080`), startup requires an explicit strong API key; the built-in development key is rejected.
-- API clients can authenticate with `X-Imgsearch-API-Key: <token>` or `Authorization: Bearer <token>`.
+- `/api/*` routes are open by default. Create a token in Settings → API access, or set `-api-key <token>` (or `IMGSEARCH_API_KEY`), to require a credential; see Security Model.
+- API clients authenticate with `X-Imgsearch-API-Key: <token>` or `Authorization: Bearer <token>`.
+- The API reference for scripts and LLM agents is served at `/llms.txt` (source: `internal/webui/llms.txt`).
 - Multipart uploads to `/api/upload` keep partial-success semantics: each uploaded file returns either IDs/digest data or an `error`, and mixed success/failure batches return `207 Multi-Status`.
 - Upload limits are per file: images up to 64 MiB and videos up to 2048 MiB by default (`-max-image-upload-mb`, `-max-video-upload-mb`). An oversized file rejects the whole request with `413 Payload Too Large` and a JSON body naming the file, its media type, and `limit_bytes`. One upload request may run for up to `-upload-timeout` (default 30m) regardless of the server-wide read/write timeouts.
 - The Atelier upload dialog takes any number of files and whole folders (drag a folder or use "Choose a folder"). Folder picks keep their relative path in the queue and send only the base name, and unsupported files are skipped client-side with a count. Large selections go out as sequential batches of at most 8 files or 4 GiB per `/api/upload` request; the server's own per-request guard is unchanged.
