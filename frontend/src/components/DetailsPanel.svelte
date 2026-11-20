@@ -11,6 +11,8 @@
     collectionPickerTarget,
     openCollectionPicker,
     openFeed,
+    feedSeed,
+    uploadOpen,
     setSimilar,
     setTagSearch,
   } from "../lib/stores";
@@ -132,9 +134,13 @@
       // Leaving the item (prev/next/close) drops an unsaved draft.
       editing = false;
       moreOpen = false;
-      expanded = false;
       if (contentEl) contentEl.scrollTop = 0;
-      if (pin && path[pathIndex]?.key !== pin.key) {
+      if (!pin) {
+        // Closed: the next item starts a new path. Full screen stays on while stepping.
+        path = [];
+        pathIndex = 0;
+        expanded = false;
+      } else if (path[pathIndex]?.key !== pin.key) {
         path = [pin];
         pathIndex = 0;
       }
@@ -151,6 +157,10 @@
   });
 
   function openSimilar(pin: Pin) {
+    // Similarity is symmetric, so an item's similar list often has an earlier
+    // path item. Go back to it; the path never holds an item twice.
+    const seen = path.findIndex((step) => step.key === pin.key);
+    if (seen >= 0) return openPathItem(seen);
     path = [...path.slice(0, pathIndex + 1), pin];
     pathIndex = path.length - 1;
     lightboxPin.set(pin);
@@ -177,9 +187,16 @@
   }
 
   // Keep the open result visible in the grid while stepping through it.
+  // Opening the panel re-flows the grid, so wait for the new layout.
   $effect(() => {
-    if (!pinKey || !docked) return;
-    document.querySelector(`[data-pin-key="${CSS.escape(pinKey)}"]`)?.scrollIntoView({ block: "nearest" });
+    const key = pinKey;
+    if (!key || !docked) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        document.querySelector(`[data-pin-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "nearest" });
+      });
+    });
+    return () => cancelAnimationFrame(frame);
   });
 
   // Similar items for the open item. Stepping quickly with the arrow keys
@@ -205,7 +222,11 @@
       try {
         const response = await searchSimilar({ imageId: id, limit: SIMILAR_COUNT + 1, includeNSFW: includeNsfw, signal: ac.signal });
         if (ac.signal.aborted) return;
-        similar = response.results.map(pinFromSearchResult).filter((pin) => pin.key !== key && !pin.isAnchor).slice(0, SIMILAR_COUNT);
+        const seen = new Set([key]);
+        similar = response.results
+          .map(pinFromSearchResult)
+          .filter((pin) => !pin.isAnchor && !seen.has(pin.key) && seen.add(pin.key))
+          .slice(0, SIMILAR_COUNT);
         similarState = "ready";
       } catch (err) {
         if ((err as { name?: string }).name === "AbortError") return;
@@ -226,11 +247,30 @@
     close();
   }
 
-  // Only the full-screen sheet locks page scrolling.
+  // Only the full-screen sheet locks page scrolling. It has its own class, so
+  // it cannot clear the lock of the Upload or Feed overlay.
+  const sheetOpen = $derived(!!pinKey && !docked);
   $effect(() => {
-    const lock = !!$lightboxPin && !docked;
-    document.body.classList.toggle("modal-open", lock);
-    return () => document.body.classList.remove("modal-open");
+    document.body.classList.toggle("details-sheet-open", sheetOpen);
+    return () => document.body.classList.remove("details-sheet-open");
+  });
+
+  // The Feed is full-screen and plays video: close the panel under it.
+  $effect(() => {
+    if ($feedSeed) close();
+  });
+
+  // The sheet is modal: when a docked panel becomes a sheet (resize, rotation),
+  // bring focus into it so Tab cannot reach the page behind.
+  let panelEl: HTMLElement | undefined = $state();
+  $effect(() => {
+    if (docked || !panelEl || panelEl.contains(document.activeElement)) return;
+    panelEl.querySelector<HTMLElement>("button:not([disabled])")?.focus();
+  });
+
+  let exitFullScreenEl: HTMLButtonElement | undefined = $state();
+  $effect(() => {
+    if (expanded) exitFullScreenEl?.focus();
   });
 
   // Read before the store clears: the action's destroy runs after it.
@@ -238,15 +278,24 @@
   $effect(() => {
     const key = pinKey ?? "";
     const first = path[0]?.key ?? "";
+    const index = stepIndex;
+    // The open item's tile, the tile the path started at, or (after a delete)
+    // the tile now at the same position.
     lastReturnTarget = () =>
       document.querySelector<HTMLElement>(`[data-pin-key="${CSS.escape(key)}"] [data-pin-media]`) ??
-      document.querySelector<HTMLElement>(`[data-pin-key="${CSS.escape(first)}"] [data-pin-media]`);
+      document.querySelector<HTMLElement>(`[data-pin-key="${CSS.escape(first)}"] [data-pin-media]`) ??
+      document.querySelectorAll<HTMLElement>("[data-pin-media]")[Math.max(0, index)] ??
+      null;
   });
 
   function onKey(event: KeyboardEvent) {
     if (!$lightboxPin || $collectionPickerTarget || deleteTarget) return;
-    // A focused <video controls> owns the arrow keys for seeking.
     const target = event.target instanceof HTMLElement ? event.target : null;
+    // Keys pressed in a modal above the panel (Upload, Feed) belong to that modal.
+    // Its own handler may already have closed it, so test where the key was pressed.
+    const modal = target?.closest('[aria-modal="true"]');
+    if (modal && modal !== panelEl) return;
+    // A focused <video controls> owns the arrow keys for seeking.
     const onVideo = target?.tagName === "VIDEO";
     const typing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT";
     if (event.key === "Escape") {
@@ -266,7 +315,8 @@
       // Escape in the search field or an open tile menu belongs to that control.
       if (docked && target && !target.closest("[data-lightbox]") && (typing || target.closest("details[open]"))) return;
       close();
-    } else if (onVideo || typing) {
+    } else if (onVideo || typing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      // Alt+Left and similar are browser shortcuts.
       return;
     } else if (event.key === "ArrowLeft") {
       event.preventDefault();
@@ -288,6 +338,7 @@
 
 {#if $lightboxPin}
   {@const pin = $lightboxPin}
+  <!-- Docked: a landmark beside the results. Sheet: a modal dialog. -->
   <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
   <aside
     data-lightbox
@@ -295,11 +346,12 @@
     data-lightbox-index={pinIndex}
     data-lightbox-docked={docked ? "true" : undefined}
     class="fixed inset-0 z-[1200] bg-surface min-[900px]:left-auto min-[900px]:w-[420px] min-[900px]:border-l min-[900px]:border-line"
-    role="dialog"
+    bind:this={panelEl}
+    role={docked ? "complementary" : "dialog"}
     aria-modal={docked ? undefined : "true"}
-    aria-label={pin.title}
+    aria-label={docked ? "Item details" : pin.title}
     tabindex="-1"
-    inert={$collectionPickerTarget !== null}
+    inert={$collectionPickerTarget !== null || $uploadOpen}
   >
     <div use:focusTrap={{ trap: !docked, returnTo: () => lastReturnTarget() }} class="flex flex-col h-full min-h-0">
       <div class="flex items-center gap-0.5 px-2 py-1.5 border-b border-line text-[12px] text-muted shrink-0">
@@ -309,7 +361,9 @@
         <button type="button" data-lightbox-next disabled={!canNext} aria-label="Next result" onclick={showNext} class={iconBtn}>
           <Icon name="chevron-right" class="w-4 h-4" />
         </button>
-        <span class="flex-1 min-w-0 px-1.5 truncate tabular-nums">
+        <!-- Announces the new item when the user steps from the grid. -->
+        <span role="status" class="flex-1 min-w-0 px-1.5 truncate tabular-nums">
+          <span class="sr-only">{pin.title},</span>
           {#if pinIndex >= 0}
             {pinIndex + 1} of {$pins.length}
           {:else}
@@ -336,7 +390,7 @@
             <button
               type="button"
               aria-label={step.title}
-              aria-current={index === pathIndex ? "true" : undefined}
+              aria-current={index === pathIndex ? "step" : undefined}
               title={step.title}
               onclick={() => openPathItem(index)}
               class="w-9 h-9 shrink-0 rounded-[7px] overflow-hidden cursor-pointer {index === pathIndex ? 'outline outline-2 outline-ink outline-offset-1' : 'opacity-60 hover:opacity-100'}"
@@ -358,7 +412,7 @@
             <img src={pin.mediaUrl} alt={pin.title} class="block min-w-0 min-h-0 w-full h-full object-contain" />
           {/if}
           {#if expanded}
-            <button type="button" aria-label="Exit full screen" onclick={() => (expanded = false)} class="absolute top-3 right-3 grid place-items-center w-10 h-10 rounded-full bg-black/60 text-white cursor-pointer hover:bg-black/85">
+            <button type="button" bind:this={exitFullScreenEl} aria-label="Exit full screen" onclick={() => (expanded = false)} class="absolute top-3 right-3 grid place-items-center w-10 h-10 rounded-full bg-black/60 text-white cursor-pointer hover:bg-black/85">
               <Icon name="close" class="w-4 h-4" />
             </button>
           {/if}
@@ -490,13 +544,15 @@
                   {/if}
                 {/each}
               </div>
-              {#if similarState === "loading"}
-                <p class="m-0 text-[12.5px] text-muted">Loading…</p>
-              {:else if similarState === "error"}
-                <p class="m-0 text-[12.5px] text-muted">Similar items could not be loaded.</p>
-              {:else if !similar.length}
-                <p class="m-0 text-[12.5px] text-muted">No similar items found.</p>
-              {/if}
+              <p role="status" class="m-0 text-[12.5px] text-muted">
+                {#if similarState === "loading"}
+                  Loading…
+                {:else if similarState === "error"}
+                  Similar items could not be loaded.
+                {:else if !similar.length}
+                  No similar items found.
+                {/if}
+              </p>
             </section>
           {/if}
 

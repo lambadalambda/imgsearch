@@ -64,7 +64,8 @@ body {
   }
 }
 
-body.modal-open {
+body.modal-open,
+body.details-sheet-open {
   overflow: hidden;
 }
 

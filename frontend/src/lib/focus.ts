@@ -5,7 +5,8 @@ export interface FocusTrapOptions {
   /** Keep Tab inside the node. Turn off for a panel that is not modal:
    *  focus still moves in on mount and is restored on destroy. */
   trap?: boolean;
-  /** Where focus goes on destroy, when the opener is no longer the right place. */
+  /** Where focus goes on destroy. When given, the element focused at mount is
+   *  not used: a long-lived panel's first opener is often no longer the right place. */
   returnTo?: () => HTMLElement | null;
 }
 
@@ -63,7 +64,7 @@ export function focusTrap(node: HTMLElement, initialOptions: FocusTrapOptions = 
     },
     destroy() {
       node.removeEventListener("keydown", onKeydown);
-      (options.returnTo?.() ?? previous)?.focus();
+      (options.returnTo ? options.returnTo() : previous)?.focus();
     },
   };
 }

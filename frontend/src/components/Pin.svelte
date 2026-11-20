@@ -166,6 +166,7 @@
     class="block relative w-full h-full p-0 border-0 rounded overflow-hidden bg-bg-2 cursor-zoom-in focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-ink"
     onclick={open}
     aria-label={`Open ${pin.filename}${nsfwFlagged ? ", flagged NSFW" : ""}`}
+    aria-current={$lightboxPin?.key === pin.key ? "true" : undefined}
     title={pin.title}
   >
     <img
