@@ -300,28 +300,35 @@ func (h *Handler) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	indexDebug := vectorindex.SearchDebug{}
 	searchCtx := vectorindex.WithSearchDebug(r.Context(), &indexDebug)
-	hits, err := h.Index.SearchByImageID(searchCtx, h.ModelID, imageID, searchLimit)
-	if err != nil {
-		if errors.Is(err, vectorindex.ErrNotFound) {
-			httputil.WriteJSONError(w, http.StatusNotFound, "image not indexed")
-			return
-		}
-		httputil.WriteJSONError(w, http.StatusInternalServerError, "search failed")
-		return
-	}
-
-	results, err := h.enrich(r.Context(), hits, includeNSFW)
-	if err != nil {
-		httputil.WriteJSONError(w, http.StatusInternalServerError, "result enrich failed")
-		return
-	}
-	results = filterSimilarSearchAnchor(results, imageID, anchor)
 	candidateLimit := limit
 	if anchor != nil {
 		candidateLimit--
 	}
 	if candidateLimit < 0 {
 		candidateLimit = 0
+	}
+	var results []SearchResult
+	for {
+		hits, err := h.Index.SearchByImageID(searchCtx, h.ModelID, imageID, searchLimit)
+		if err != nil {
+			if errors.Is(err, vectorindex.ErrNotFound) {
+				httputil.WriteJSONError(w, http.StatusNotFound, "image not indexed")
+				return
+			}
+			httputil.WriteJSONError(w, http.StatusInternalServerError, "search failed")
+			return
+		}
+		results, err = h.enrich(r.Context(), hits, includeNSFW)
+		if err != nil {
+			httputil.WriteJSONError(w, http.StatusInternalServerError, "result enrich failed")
+			return
+		}
+		results = filterSimilarSearchAnchor(results, imageID, anchor)
+		// Widen until the page is full; see handleByImageSearch.
+		if len(results) >= candidateLimit || len(hits) < searchLimit {
+			break
+		}
+		searchLimit *= 2
 	}
 	if len(results) > candidateLimit {
 		results = results[:candidateLimit]

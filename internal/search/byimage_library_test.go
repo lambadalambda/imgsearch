@@ -1,6 +1,7 @@
 package search
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -52,12 +53,11 @@ func TestSearchByImageLibraryBlend(t *testing.T) {
 	}
 }
 
-// Frames of one video collapse into one result, so a fixed candidate window
-// can return a short page although the index has more matches.
-func TestSearchByImageWidensPastVideoFrames(t *testing.T) {
-	db := setupSearchDB(t)
-	if _, err := db.Exec(`INSERT INTO image_embeddings(image_id, model_id, dim, vector_blob) VALUES (2,1,2,?);
-INSERT INTO videos(id,sha256,original_name,storage_path,mime_type,duration_ms,width,height,frame_count) VALUES (7,'v','v.mp4','v','video/mp4',1000,100,100,20)`, vectorindex.FloatsToBlob([]float32{0, 9})); err != nil {
+// seedVideoFrameHits adds video 7 with 20 frames and returns index hits that
+// rank all its frames above images 1 and 2.
+func seedVideoFrameHits(t *testing.T, db *sql.DB) []vectorindex.SearchHit {
+	t.Helper()
+	if _, err := db.Exec(`INSERT INTO videos(id,sha256,original_name,storage_path,mime_type,duration_ms,width,height,frame_count) VALUES (7,'v','v.mp4','v','video/mp4',1000,100,100,20)`); err != nil {
 		t.Fatal(err)
 	}
 	var hits []vectorindex.SearchHit
@@ -69,13 +69,35 @@ INSERT INTO video_frames(video_id,image_id,frame_index,timestamp_ms) VALUES (7,?
 		}
 		hits = append(hits, vectorindex.SearchHit{ImageID: id, ModelID: 1, Distance: 0.01 * float64(i)})
 	}
-	hits = append(hits, vectorindex.SearchHit{ImageID: 1, ModelID: 1, Distance: 0.5}, vectorindex.SearchHit{ImageID: 2, ModelID: 1, Distance: 0.6})
-	h := NewHandler(&Handler{DB: db, ModelID: 1, DataDir: t.TempDir(), Embedder: &blendEmbedder{}, Index: &fakeIndex{hits: hits}})
+	return append(hits, vectorindex.SearchHit{ImageID: 1, ModelID: 1, Distance: 0.5}, vectorindex.SearchHit{ImageID: 2, ModelID: 1, Distance: 0.6})
+}
+
+// Frames of one video collapse into one result, so a fixed candidate window
+// can return a short page although the index has more matches.
+func TestSearchByImageWidensPastVideoFrames(t *testing.T) {
+	db := setupSearchDB(t)
+	if _, err := db.Exec(`INSERT INTO image_embeddings(image_id, model_id, dim, vector_blob) VALUES (2,1,2,?)`, vectorindex.FloatsToBlob([]float32{0, 9})); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(&Handler{DB: db, ModelID: 1, DataDir: t.TempDir(), Embedder: &blendEmbedder{}, Index: &fakeIndex{hits: seedVideoFrameHits(t, db)}})
 	for _, include := range []bool{true, false} {
 		r := blendRequest(t, nil, nil, "2")
 		r.URL.RawQuery = fmt.Sprintf("limit=3&include_nsfw=%t", include)
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, r)
+		if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"total":3`) {
+			t.Fatalf("include_nsfw=%t: want 3 results, status=%d body=%s", include, rr.Code, rr.Body)
+		}
+	}
+}
+
+func TestSimilarSearchWidensPastVideoFrames(t *testing.T) {
+	db := setupSearchDB(t)
+	h := NewHandler(&Handler{DB: db, ModelID: 1, Index: &fakeIndex{similarHits: seedVideoFrameHits(t, db)}})
+	for _, include := range []bool{true, false} {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest("GET", fmt.Sprintf("/api/search/similar?image_id=1&limit=3&include_nsfw=%t", include), nil))
+		// The anchor (image 1), the video and image 2.
 		if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"total":3`) {
 			t.Fatalf("include_nsfw=%t: want 3 results, status=%d body=%s", include, rr.Code, rr.Body)
 		}
