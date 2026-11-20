@@ -1,19 +1,45 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { Pin } from "../lib/types";
-  import { addLibraryReference, blendDraft, lightboxPin, pins, collectionPickerTarget, openCollectionPicker, setSimilar, setTagSearch } from "../lib/stores";
-  import { formatDuration } from "../lib/utils";
+  import {
+    addLibraryReference,
+    blendDraft,
+    descriptionOpen,
+    includeNSFW,
+    lightboxPin,
+    pins,
+    collectionPickerTarget,
+    openCollectionPicker,
+    openFeed,
+    setSimilar,
+    setTagSearch,
+  } from "../lib/stores";
+  import { searchSimilar } from "../lib/api";
+  import { justifyRows } from "../lib/justify";
+  import { formatDuration, pinFromSearchResult } from "../lib/utils";
   import { relativeMatchLabel } from "../lib/searchPresentation";
   import { focusTrap } from "../lib/focus";
   import { createMediaActions } from "../lib/mediaActions";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
 
+  // Wide screens: the panel docks beside the results, which stay usable.
+  // Narrow screens: it covers the screen and behaves as a modal dialog.
+  // Keep in sync with the .details-open rule in app.css.
+  const DOCKED_QUERY = "(min-width: 900px)";
+  let docked = $state(typeof window !== "undefined" && window.matchMedia(DOCKED_QUERY).matches);
+  $effect(() => {
+    const query = window.matchMedia(DOCKED_QUERY);
+    const update = () => (docked = query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  });
+
   function close() {
     lightboxPin.set(null);
   }
 
-  // Media actions shared with the card overflow menu (meta/issues/084, 096).
+  // Media actions shared with the tile menu (meta/issues/084, 096).
   const actions = createMediaActions();
   const actionPending = actions.pending;
   const actionError = actions.error;
@@ -36,9 +62,11 @@
   // Manual title and tag editing (meta/issues/110).
   let editing = $state(false);
   let moreOpen = $state(false);
+  let expanded = $state(false);
   let titleInputEl: HTMLInputElement | undefined = $state();
   let editButtonEl: HTMLButtonElement | undefined = $state();
   let moreButtonEl: HTMLButtonElement | undefined = $state();
+  let contentEl: HTMLElement | undefined = $state();
   let draftTitle = $state("");
   let draftTags = $state<string[]>([]);
   let newTag = $state("");
@@ -90,50 +118,129 @@
     if (ok && $lightboxPin?.key === pin.key) await cancelEdit();
   }
 
-  // Leaving the pin (prev/next/close) drops an unsaved draft.
+  // Path of items opened from "Similar items". Opening a similar item stays in
+  // the panel and does not change the results; opening a result starts a new path.
+  let path = $state.raw<Pin[]>([]);
+  let pathIndex = $state(0);
   const pinKey = $derived($lightboxPin?.key);
+  // Runs when the open item changes identity, not when its data updates
+  // (an NSFW toggle or an edit must not close the More menu or reset scroll).
   $effect(() => {
     void pinKey;
-    editing = false;
-    moreOpen = false;
+    untrack(() => {
+      const pin = $lightboxPin;
+      // Leaving the item (prev/next/close) drops an unsaved draft.
+      editing = false;
+      moreOpen = false;
+      expanded = false;
+      if (contentEl) contentEl.scrollTop = 0;
+      if (pin && path[pathIndex]?.key !== pin.key) {
+        path = [pin];
+        pathIndex = 0;
+      }
+    });
+  });
+  // Keep the path entry current after an edit, so stepping back shows the new data.
+  $effect(() => {
+    const pin = $lightboxPin;
+    untrack(() => {
+      if (pin && path[pathIndex]?.key === pin.key && path[pathIndex] !== pin) {
+        path = path.map((step, index) => (index === pathIndex ? pin : step));
+      }
+    });
   });
 
-  // Position of the open pin within the current results, for prev/next
-  // navigation. -1 when the pin is no longer in the list (e.g. deleted).
-  const pinIndex = $derived(
-    $lightboxPin ? $pins.findIndex((p) => p.key === $lightboxPin.key) : -1,
-  );
-  const canPrev = $derived(pinIndex > 0);
-  const canNext = $derived(pinIndex >= 0 && pinIndex < $pins.length - 1);
+  function openSimilar(pin: Pin) {
+    path = [...path.slice(0, pathIndex + 1), pin];
+    pathIndex = path.length - 1;
+    lightboxPin.set(pin);
+  }
+
+  function openPathItem(index: number) {
+    pathIndex = index;
+    lightboxPin.set(path[index]);
+  }
+
+  // Position within the current results, for prev/next. A similar item that is
+  // not a result continues from the result the path started at.
+  const pinIndex = $derived($lightboxPin ? $pins.findIndex((p) => p.key === $lightboxPin.key) : -1);
+  const stepIndex = $derived(pinIndex >= 0 || !path[0] ? pinIndex : $pins.findIndex((p) => p.key === path[0].key));
+  const canPrev = $derived(stepIndex > 0);
+  const canNext = $derived(stepIndex >= 0 && stepIndex < $pins.length - 1);
 
   function showPrev() {
-    if (!deleteTarget && canPrev) lightboxPin.set($pins[pinIndex - 1]);
+    if (!deleteTarget && canPrev) lightboxPin.set($pins[stepIndex - 1]);
   }
 
   function showNext() {
-    if (!deleteTarget && canNext) lightboxPin.set($pins[pinIndex + 1]);
+    if (!deleteTarget && canNext) lightboxPin.set($pins[stepIndex + 1]);
   }
+
+  // Keep the open result visible in the grid while stepping through it.
+  $effect(() => {
+    if (!pinKey || !docked) return;
+    document.querySelector(`[data-pin-key="${CSS.escape(pinKey)}"]`)?.scrollIntoView({ block: "nearest" });
+  });
+
+  // Similar items for the open item. Stepping quickly with the arrow keys
+  // must not start one search per item.
+  const SIMILAR_COUNT = 12;
+  const SIMILAR_DELAY_MS = 250;
+  let similar = $state.raw<Pin[]>([]);
+  let similarState = $state<"loading" | "ready" | "error">("loading");
+  let similarWidth = $state(0);
+  const imageId = $derived($lightboxPin?.imageId);
+  $effect(() => {
+    const id = imageId;
+    const key = pinKey;
+    const includeNsfw = $includeNSFW;
+    similar = [];
+    similarState = "loading";
+    if (!key || id === undefined || !Number.isSafeInteger(id) || id <= 0) {
+      similarState = "ready";
+      return;
+    }
+    const ac = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const response = await searchSimilar({ imageId: id, limit: SIMILAR_COUNT + 1, includeNSFW: includeNsfw, signal: ac.signal });
+        if (ac.signal.aborted) return;
+        similar = response.results.map(pinFromSearchResult).filter((pin) => pin.key !== key && !pin.isAnchor).slice(0, SIMILAR_COUNT);
+        similarState = "ready";
+      } catch (err) {
+        if ((err as { name?: string }).name === "AbortError") return;
+        similarState = "error";
+      }
+    }, SIMILAR_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      ac.abort();
+    };
+  });
+  const similarSizes = $derived(
+    justifyRows(similar.map((pin) => (pin.width && pin.height ? pin.width / pin.height : 4 / 3)), similarWidth, 84, 3),
+  );
 
   function searchTag(tag: string) {
     setTagSearch([tag]);
     close();
   }
 
-  function handleBackdropClick(event: MouseEvent) {
-    if (event.target === event.currentTarget) {
-      close();
-    }
-  }
-
+  // Only the full-screen sheet locks page scrolling.
   $effect(() => {
-    if ($lightboxPin) {
-      document.body.classList.add("modal-open");
-    } else {
-      document.body.classList.remove("modal-open");
-    }
-    return () => {
-      document.body.classList.remove("modal-open");
-    };
+    const lock = !!$lightboxPin && !docked;
+    document.body.classList.toggle("modal-open", lock);
+    return () => document.body.classList.remove("modal-open");
+  });
+
+  // Read before the store clears: the action's destroy runs after it.
+  let lastReturnTarget: () => HTMLElement | null = () => null;
+  $effect(() => {
+    const key = pinKey ?? "";
+    const first = path[0]?.key ?? "";
+    lastReturnTarget = () =>
+      document.querySelector<HTMLElement>(`[data-pin-key="${CSS.escape(key)}"] [data-pin-media]`) ??
+      document.querySelector<HTMLElement>(`[data-pin-key="${CSS.escape(first)}"] [data-pin-media]`);
   });
 
   function onKey(event: KeyboardEvent) {
@@ -141,8 +248,12 @@
     // A focused <video controls> owns the arrow keys for seeking.
     const target = event.target instanceof HTMLElement ? event.target : null;
     const onVideo = target?.tagName === "VIDEO";
-    const typing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
+    const typing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT";
     if (event.key === "Escape") {
+      if (expanded) {
+        expanded = false;
+        return;
+      }
       if (moreOpen) {
         moreOpen = false;
         moreButtonEl?.focus();
@@ -152,6 +263,8 @@
         cancelEdit();
         return;
       }
+      // Escape in the search field or an open tile menu belongs to that control.
+      if (docked && target && !target.closest("[data-lightbox]") && (typing || target.closest("details[open]"))) return;
       close();
     } else if (onVideo || typing) {
       return;
@@ -163,285 +276,285 @@
       showNext();
     }
   }
+
+  const footerBtn = "min-h-11 px-3 border border-line-2 rounded-full cursor-pointer hover:border-ink";
+  const menuBtn =
+    "min-h-11 px-3 bg-surface text-ink-2 border border-line-2 rounded-full text-[13.5px] font-medium leading-none cursor-pointer hover:bg-surface-2 disabled:opacity-50 disabled:cursor-default";
+  const iconBtn =
+    "grid place-items-center w-9 h-9 rounded-lg text-muted cursor-pointer hover:bg-bg-2 hover:text-ink disabled:opacity-35 disabled:cursor-default";
 </script>
 
 <svelte:window on:keydown={onKey} />
 
 {#if $lightboxPin}
   {@const pin = $lightboxPin}
-  <!-- The backdrop closes on click; the modal contents stop propagation -->
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
+  <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
+  <aside
     data-lightbox
     data-lightbox-key={pin.key}
     data-lightbox-index={pinIndex}
-    class="fixed inset-0 z-[1200] grid place-items-center bg-black/[0.78] p-6 backdrop-blur-md"
+    data-lightbox-docked={docked ? "true" : undefined}
+    class="fixed inset-0 z-[1200] bg-surface min-[900px]:left-auto min-[900px]:w-[420px] min-[900px]:border-l min-[900px]:border-line"
     role="dialog"
-    aria-modal="true"
+    aria-modal={docked ? undefined : "true"}
     aria-label={pin.title}
     tabindex="-1"
     inert={$collectionPickerTarget !== null}
-    onclick={handleBackdropClick}
   >
-    <!-- A definite height lets media shrink within the grid, including its controls. -->
-    <div
-      use:focusTrap
-      class="relative bg-surface rounded-[20px] shadow-[0_30px_80px_rgba(0,0,0,0.45)] w-[min(1100px,calc(100vw-32px))] h-[calc(100dvh-48px)] grid grid-rows-[minmax(180px,55dvh)_minmax(0,1fr)] overflow-hidden md:grid-rows-[minmax(0,1fr)] md:grid-cols-[minmax(0,1fr)_320px]"
-    >
-      <button
-        type="button"
-        class="absolute top-3 right-3 z-[5] grid place-items-center w-9 h-9 bg-black/[0.74] text-[#fffdf8] border-0 rounded-full cursor-pointer transition-colors duration-100 ease-soft hover:bg-black/[0.92]"
-        aria-label="Close"
-        onclick={close}
-      >
-        <Icon name="close" class="w-4 h-4" />
-      </button>
-
-      <div class="relative bg-[#181613] grid grid-rows-[minmax(0,1fr)] place-items-center min-h-0 min-w-0 overflow-hidden">
-        {#if canPrev || canNext}
-          <button
-            type="button"
-            data-lightbox-prev
-            disabled={!canPrev}
-            aria-label="Previous result"
-            onclick={showPrev}
-            class="absolute left-3 top-1/2 -translate-y-1/2 z-[4] grid place-items-center w-9 h-9 bg-black/[0.55] text-[#fffdf8] border-0 rounded-full cursor-pointer transition-colors duration-100 ease-soft hover:bg-black/[0.8] disabled:opacity-35 disabled:cursor-default"
-          >
-            <Icon name="chevron-left" class="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            data-lightbox-next
-            disabled={!canNext}
-            aria-label="Next result"
-            onclick={showNext}
-            class="absolute right-3 top-1/2 -translate-y-1/2 z-[4] grid place-items-center w-9 h-9 bg-black/[0.55] text-[#fffdf8] border-0 rounded-full cursor-pointer transition-colors duration-100 ease-soft hover:bg-black/[0.8] disabled:opacity-35 disabled:cursor-default"
-          >
-            <Icon name="chevron-right" class="w-4 h-4" />
-          </button>
-        {/if}
-        {#if pin.mediaType === "video"}
-          <!-- User-uploaded media has no captions track; suppress the a11y nag -->
-          <!-- svelte-ignore a11y_media_has_caption -->
-          <video
-            src={pin.mediaUrl}
-            controls
-            autoplay
-            playsinline
-            preload="auto"
-            poster={pin.thumbUrl}
-            class="block min-w-0 min-h-0 w-full h-full object-contain"
-          ></video>
-        {:else}
-          <img
-            src={pin.mediaUrl}
-            alt={pin.title}
-            class="block min-w-0 min-h-0 w-full h-full object-contain"
-          />
-        {/if}
+    <div use:focusTrap={{ trap: !docked, returnTo: () => lastReturnTarget() }} class="flex flex-col h-full min-h-0">
+      <div class="flex items-center gap-0.5 px-2 py-1.5 border-b border-line text-[12px] text-muted shrink-0">
+        <button type="button" data-lightbox-prev disabled={!canPrev} aria-label="Previous result" onclick={showPrev} class={iconBtn}>
+          <Icon name="chevron-left" class="w-4 h-4" />
+        </button>
+        <button type="button" data-lightbox-next disabled={!canNext} aria-label="Next result" onclick={showNext} class={iconBtn}>
+          <Icon name="chevron-right" class="w-4 h-4" />
+        </button>
+        <span class="flex-1 min-w-0 px-1.5 truncate tabular-nums">
+          {#if pinIndex >= 0}
+            {pinIndex + 1} of {$pins.length}
+          {:else}
+            Not in the current results
+          {/if}
+          {#if pin.matchScore !== undefined}
+            <span title="Relative similarity, not a confidence percentage">
+              · {relativeMatchLabel(pin.matchScore)}{pin.matchTimestampMs ? ` at ${formatDuration(pin.matchTimestampMs)}` : ""}
+            </span>
+          {/if}
+        </span>
+        <button type="button" aria-label="Full screen" title="Full screen" aria-pressed={expanded} onclick={() => (expanded = !expanded)} class={iconBtn}>
+          <Icon name="expand" class="w-4 h-4" />
+        </button>
+        <button type="button" aria-label="Close" onclick={close} class={iconBtn}>
+          <Icon name="close" class="w-4 h-4" />
+        </button>
       </div>
 
-      <div class="flex flex-col min-h-0 min-w-0">
-      <div data-lightbox-content class="p-[18px_22px_22px] overflow-auto overscroll-contain min-h-0 flex-1">
-        <!-- Derived titles can be a full sentence; clamp so a long one cannot
-             balloon into a screen-high headline (full text repeats in the
-             description below). -->
-        {#if editing}
-          <label class="block pr-12">
-            <span class="sr-only">Title</span>
-            <input
-              bind:this={titleInputEl}
-              data-lightbox-title-input
-              type="text"
-              bind:value={draftTitle}
-              maxlength="300"
-              placeholder="Title"
-              class="w-full box-border font-display text-[18px] md:text-[22px] font-semibold text-ink leading-tight bg-surface border border-line-2 rounded-[10px] px-3 py-2 outline-none focus:border-accent/60"
-            />
-          </label>
-        {:else}
-          <h2
-            class="pr-12 font-display text-[18px] md:text-[24px] font-semibold text-ink leading-tight m-0 line-clamp-3 [-webkit-box-orient:vertical] overflow-hidden"
-            title={pin.title}
-          >
-            {pin.title}
-          </h2>
-        {/if}
-
-        {#if pin.summary && pin.summary !== pin.title && pin.summary !== pin.fullDescription}
-          <p class="mt-4 mb-0 text-[14px] leading-relaxed text-ink-2">
-            {pin.summary}
-          </p>
-        {/if}
-
-        {#if pin.fullDescription}
-          <section class="mt-4">
-            <h3 class="m-0 text-[12px] uppercase tracking-[0.08em] text-muted-2 font-semibold">
-              Description
-            </h3>
-            <p data-lightbox-description class="mt-1.5 mb-0 text-[13.5px] leading-relaxed text-ink-2 whitespace-pre-wrap">
-              {pin.fullDescription}
-            </p>
-          </section>
-        {/if}
-
-        {#if pin.mediaType === "video" && pin.transcriptText?.trim()}
-          {#key pin.key}
-            <details data-lightbox-transcript class="mt-4 text-ink-2">
-              <summary tabindex="0" class="min-h-11 py-3 text-sm font-semibold cursor-pointer">Transcript</summary>
-              <p class="mt-1 mb-0 text-[13.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{pin.transcriptText}</p>
-            </details>
-          {/key}
-        {/if}
-
-        <div class="flex flex-wrap items-center gap-2 mt-[14px]">
-          {#if pin.matchScore !== undefined}
-            <span
-              title="Relative similarity, not a confidence percentage"
-              class="text-[12px] font-medium leading-none bg-bg-2 text-ink px-[9px] py-[5px] rounded-full tabular-nums"
+      {#if path.length > 1}
+        <nav data-lightbox-path aria-label="Path" class="flex items-center gap-1.5 px-3 py-2 border-b border-line overflow-x-auto shrink-0 text-muted-2">
+          {#each path as step, index (step.key)}
+            {#if index > 0}<Icon name="chevron-right" class="w-3 h-3 shrink-0" />{/if}
+            <button
+              type="button"
+              aria-label={step.title}
+              aria-current={index === pathIndex ? "true" : undefined}
+              title={step.title}
+              onclick={() => openPathItem(index)}
+              class="w-9 h-9 shrink-0 rounded-[7px] overflow-hidden cursor-pointer {index === pathIndex ? 'outline outline-2 outline-ink outline-offset-1' : 'opacity-60 hover:opacity-100'}"
             >
-              {relativeMatchLabel(pin.matchScore)}{pin.matchTimestampMs
-                ? ` at ${formatDuration(pin.matchTimestampMs)}`
-                : ""}
-            </span>
+              <img src={step.thumbUrl} alt="" class="w-full h-full object-cover" />
+            </button>
+          {/each}
+        </nav>
+      {/if}
+
+      <div data-lightbox-content bind:this={contentEl} class="overflow-auto overscroll-contain min-h-0 flex-1">
+        <!-- A definite height lets the media, including video controls, shrink to fit. -->
+        <div class="{expanded ? 'fixed inset-0 z-[1300]' : 'relative h-[42dvh] min-h-[180px]'} bg-[#181613] grid grid-rows-[minmax(0,1fr)] place-items-center min-w-0 overflow-hidden">
+          {#if pin.mediaType === "video"}
+            <!-- User-uploaded media has no captions track; suppress the a11y nag -->
+            <!-- svelte-ignore a11y_media_has_caption -->
+            <video src={pin.mediaUrl} controls autoplay playsinline preload="auto" poster={pin.thumbUrl} class="block min-w-0 min-h-0 w-full h-full object-contain"></video>
+          {:else}
+            <img src={pin.mediaUrl} alt={pin.title} class="block min-w-0 min-h-0 w-full h-full object-contain" />
           {/if}
-          {#if pin.mediaType === "video" && pin.durationMs}
-            <span
-              class="text-[12px] font-medium leading-none bg-bg-2 text-ink px-[9px] py-[5px] rounded-full tabular-nums"
-            >
-              ▶ {formatDuration(pin.durationMs)}
-            </span>
+          {#if expanded}
+            <button type="button" aria-label="Exit full screen" onclick={() => (expanded = false)} class="absolute top-3 right-3 grid place-items-center w-10 h-10 rounded-full bg-black/60 text-white cursor-pointer hover:bg-black/85">
+              <Icon name="close" class="w-4 h-4" />
+            </button>
           {/if}
+        </div>
+
+        <div class="px-4 pt-3.5 pb-5">
+          <!-- Derived titles can be a full sentence; clamp so a long one cannot
+               balloon into a screen-high headline (the description has the full text). -->
           {#if editing}
-            <div data-lightbox-tag-editor class="flex flex-wrap items-center gap-[5px]">
-              {#each draftTags as tag (tag)}
-                <span
-                  data-lightbox-draft-tag={tag}
-                  class="inline-flex items-center gap-1 text-[12px] font-medium leading-none bg-surface-2 text-ink-2 border border-transparent pl-[9px] pr-1 py-[3px] rounded-full"
-                >
-                  {tag}
-                  <button
-                    type="button"
-                    data-lightbox-tag-remove={tag}
-                    aria-label={`Remove tag ${tag}`}
-                    onclick={() => removeDraftTag(tag)}
-                    class="grid place-items-center w-4 h-4 rounded-full border-0 bg-transparent text-muted-2 cursor-pointer hover:bg-bad/15 hover:text-bad"
-                  >
-                    ×
-                  </button>
-                </span>
-              {/each}
+            <label class="block">
+              <span class="sr-only">Title</span>
               <input
-                data-lightbox-tag-input
-                bind:this={tagInputEl}
-                bind:value={newTag}
+                bind:this={titleInputEl}
+                data-lightbox-title-input
                 type="text"
-                maxlength="64"
-                placeholder="Add tag"
-                aria-label="Add tag"
-                onkeydown={onTagInputKey}
-                onblur={addDraftTag}
-                class="text-[12px] leading-none bg-surface border border-line-2 rounded-full px-[9px] py-[5px] outline-none min-w-[96px] focus:border-accent/60"
+                bind:value={draftTitle}
+                maxlength="300"
+                placeholder="Title"
+                class="w-full box-border text-[17px] font-semibold text-ink leading-tight bg-surface border border-line-2 rounded-[10px] px-3 py-2 outline-none focus:border-accent/60"
               />
-            </div>
-          {:else if pin.tags?.length}
-            <div class="flex flex-wrap gap-[5px]">
-              {#each pin.tags as tag (tag)}
+            </label>
+          {:else}
+            <h2 class="text-[17px] font-semibold text-ink leading-tight m-0 line-clamp-3 [-webkit-box-orient:vertical] overflow-hidden" title={pin.title}>
+              {pin.title}
+            </h2>
+          {/if}
+
+          {#if pin.summary && pin.summary !== pin.title && pin.summary !== pin.fullDescription}
+            <p class="mt-2 mb-0 text-[14px] leading-relaxed text-ink-2 font-medium">{pin.summary}</p>
+          {/if}
+
+          {#if pin.fullDescription}
+            <section class="mt-3.5">
+              <h3 class="m-0 text-[11px] uppercase tracking-[0.06em] text-muted-2 font-semibold">Description</h3>
+              <!-- Descriptions are long: four lines by default, and the choice is remembered. -->
+              <p
+                id="lightbox-description"
+                data-lightbox-description
+                class="mt-1 mb-0 text-[13.5px] leading-relaxed text-ink-2 whitespace-pre-wrap {$descriptionOpen ? '' : 'line-clamp-4 [-webkit-box-orient:vertical] overflow-hidden'}"
+              >
+                {pin.fullDescription}
+              </p>
+              <button
+                type="button"
+                data-lightbox-description-toggle
+                aria-expanded={$descriptionOpen}
+                aria-controls="lightbox-description"
+                onclick={() => descriptionOpen.update((open) => !open)}
+                class="min-h-9 text-[12px] text-muted underline underline-offset-2 cursor-pointer hover:text-ink"
+              >
+                {$descriptionOpen ? "Show less" : "Show all"}
+              </button>
+            </section>
+          {/if}
+
+          <div class="flex flex-wrap items-center gap-[5px] mt-2.5">
+            {#if pin.mediaType === "video" && pin.durationMs}
+              <span class="text-[12px] font-medium leading-none bg-bg-2 text-ink px-[9px] py-[5px] rounded-full tabular-nums">▶ {formatDuration(pin.durationMs)}</span>
+            {/if}
+            {#if editing}
+              <div data-lightbox-tag-editor class="flex flex-wrap items-center gap-[5px]">
+                {#each draftTags as tag (tag)}
+                  <span data-lightbox-draft-tag={tag} class="inline-flex items-center gap-1 text-[12px] font-medium leading-none bg-surface-2 text-ink-2 pl-[9px] pr-1 py-[3px] rounded-full">
+                    {tag}
+                    <button
+                      type="button"
+                      data-lightbox-tag-remove={tag}
+                      aria-label={`Remove tag ${tag}`}
+                      onclick={() => removeDraftTag(tag)}
+                      class="grid place-items-center w-4 h-4 rounded-full border-0 bg-transparent text-muted-2 cursor-pointer hover:bg-bad/15 hover:text-bad"
+                    >
+                      ×
+                    </button>
+                  </span>
+                {/each}
+                <input
+                  data-lightbox-tag-input
+                  bind:this={tagInputEl}
+                  bind:value={newTag}
+                  type="text"
+                  maxlength="64"
+                  placeholder="Add tag"
+                  aria-label="Add tag"
+                  onkeydown={onTagInputKey}
+                  onblur={addDraftTag}
+                  class="text-[12px] leading-none bg-surface border border-line-2 rounded-full px-[9px] py-[5px] outline-none min-w-[96px] focus:border-accent/60"
+                />
+              </div>
+            {:else}
+              {#each pin.tags ?? [] as tag (tag)}
                 <button
                   type="button"
                   data-lightbox-tag
-                  class="text-[12px] font-medium leading-none bg-surface-2 text-ink-2 border border-transparent px-[9px] py-1 rounded-full cursor-pointer transition-colors duration-100 ease-soft hover:bg-accent-soft hover:text-accent"
+                  class="text-[12px] font-medium leading-none bg-surface-2 text-ink-2 px-[9px] py-1.5 rounded-full cursor-pointer hover:bg-accent-soft hover:text-accent"
                   onclick={() => searchTag(tag)}
                   title={`Search "${tag}"`}
                 >
                   {tag}
                 </button>
               {/each}
-            </div>
-          {/if}
-        </div>
+            {/if}
+          </div>
 
-        <details class="mt-4 text-[12px] text-muted">
-          <summary tabindex="0" class="cursor-pointer py-2">File details</summary>
-          <p class="break-all m-0 py-2">{pin.filename}</p>
-        </details>
+          {#if !editing}
+            <section data-lightbox-similar class="mt-4" aria-label="Similar items">
+              <div class="flex items-baseline justify-between gap-2 mb-1.5">
+                <h3 class="m-0 text-[13px] font-semibold text-ink">Similar items</h3>
+                {#if similar.length}
+                  <button type="button" class="min-h-9 text-[12px] text-muted underline underline-offset-2 cursor-pointer hover:text-ink" onclick={() => { setSimilar(pin.imageId); close(); }}>
+                    Show all in grid
+                  </button>
+                {/if}
+              </div>
+              <div bind:clientWidth={similarWidth} class="flex flex-wrap gap-[3px]">
+                {#each similar as item, index (item.key)}
+                  {#if similarSizes[index]}
+                    <button
+                      type="button"
+                      data-lightbox-similar-item={item.key}
+                      aria-label={`Open ${item.title}`}
+                      title={item.title}
+                      onclick={() => openSimilar(item)}
+                      class="rounded overflow-hidden bg-bg-2 cursor-pointer hover:outline hover:outline-2 hover:-outline-offset-2 hover:outline-ink focus-visible:outline-2 focus-visible:outline-ink"
+                      style:width={`${similarSizes[index].width}px`}
+                      style:height={`${similarSizes[index].height}px`}
+                    >
+                      <img src={item.thumbUrl} alt="" loading="lazy" class="w-full h-full object-cover" />
+                    </button>
+                  {/if}
+                {/each}
+              </div>
+              {#if similarState === "loading"}
+                <p class="m-0 text-[12.5px] text-muted">Loading…</p>
+              {:else if similarState === "error"}
+                <p class="m-0 text-[12.5px] text-muted">Similar items could not be loaded.</p>
+              {:else if !similar.length}
+                <p class="m-0 text-[12.5px] text-muted">No similar items found.</p>
+              {/if}
+            </section>
+          {/if}
+
+          {#if pin.mediaType === "video" && pin.transcriptText?.trim()}
+            {#key pin.key}
+              <details data-lightbox-transcript class="mt-3 text-ink-2">
+                <summary tabindex="0" class="min-h-11 py-3 text-sm font-semibold cursor-pointer">Transcript</summary>
+                <p class="mt-1 mb-0 text-[13.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{pin.transcriptText}</p>
+              </details>
+            {/key}
+          {/if}
+
+          <details class="mt-3 text-[12px] text-muted">
+            <summary tabindex="0" class="cursor-pointer py-2">File details</summary>
+            <p class="break-all m-0 py-2">{pin.filename}</p>
+          </details>
+        </div>
       </div>
-      <!-- Outside the scrolling description: always reachable in the mobile sheet. -->
-      <div data-lightbox-actions class="relative shrink-0 border-t border-line bg-surface p-3">
-        <div class="flex items-center gap-1.5 text-[12px]">
+
+      <!-- Outside the scrolling content: actions stay reachable below a long description. -->
+      <div data-lightbox-actions class="relative shrink-0 border-t border-line bg-surface p-2.5">
+        <div class="flex flex-wrap items-center gap-1.5 text-[12.5px]">
           {#if editing}
-            <button type="button" data-lightbox-edit-save disabled={$actionPending} onclick={saveEdit}
-              class="min-h-11 px-4 bg-ink text-[#fffdf8] rounded-full font-semibold cursor-pointer disabled:opacity-50">
+            <button type="button" data-lightbox-edit-save disabled={$actionPending} onclick={saveEdit} class="min-h-11 px-4 bg-ink text-[#fffdf8] rounded-full font-semibold cursor-pointer disabled:opacity-50">
               {$actionPending ? "Saving…" : "Save changes"}
             </button>
-            <button type="button" data-lightbox-edit-cancel onclick={cancelEdit}
-              class="min-h-11 px-4 border border-line-2 rounded-full cursor-pointer">Cancel</button>
+            <button type="button" data-lightbox-edit-cancel onclick={cancelEdit} class="min-h-11 px-4 border border-line-2 rounded-full cursor-pointer">Cancel</button>
           {:else}
-            <button type="button" data-lightbox-action="save" onclick={() => openCollectionPicker(pin)}
-              class="min-h-11 px-3 bg-ink text-[#fffdf8] rounded-full font-medium cursor-pointer">Save to collection</button>
-            <button type="button" onclick={() => { setSimilar(pin.imageId); close(); }}
-              class="min-h-11 px-2 border border-line-2 rounded-full cursor-pointer">Similar</button>
-            <button type="button" bind:this={moreButtonEl} data-lightbox-more aria-expanded={moreOpen} aria-controls="lightbox-more"
-              onclick={() => (moreOpen = !moreOpen)}
-              class="min-h-11 px-2 border border-line-2 rounded-full cursor-pointer">More</button>
-            <button type="button" bind:this={editButtonEl} data-lightbox-action="edit" onclick={startEdit}
-              class="min-h-11 px-2 border border-line-2 rounded-full cursor-pointer">Edit</button>
+            <button type="button" data-lightbox-action="save" onclick={() => openCollectionPicker(pin)} class="min-h-11 px-3 bg-ink text-[#fffdf8] rounded-full font-medium cursor-pointer">Save to collection</button>
+            <button type="button" onclick={() => { setSimilar(pin.imageId); close(); }} class={footerBtn} title="Show similar items in the grid">Similar</button>
+            {#if pin.mediaType === "video" && pin.videoId !== undefined}
+              <button type="button" data-lightbox-action="feed" onclick={() => openFeed(pin)} class={footerBtn} title="Start a feed of similar videos">Feed</button>
+            {/if}
+            <button type="button" bind:this={moreButtonEl} data-lightbox-more aria-expanded={moreOpen} aria-controls="lightbox-more" onclick={() => (moreOpen = !moreOpen)} class={footerBtn}>More</button>
+            <button type="button" bind:this={editButtonEl} data-lightbox-action="edit" onclick={startEdit} class={footerBtn}>Edit</button>
           {/if}
         </div>
         {#if moreOpen && !editing}
-          <div id="lightbox-more" class="absolute bottom-full inset-x-0 grid grid-cols-2 gap-2 p-3 bg-surface border border-line rounded-t-xl shadow-lg max-h-[40vh] overflow-auto">
-            <button type="button" class="min-h-11 px-3 border border-line-2 rounded-full cursor-pointer" onclick={() => { if (addLibraryReference(pin)) close(); }}>Add to Blend</button>
-            <button type="button" class="min-h-11 px-3 border border-line-2 rounded-full cursor-pointer" onclick={() => { if (addLibraryReference(pin, "avoid")) close(); }}>Avoid in Blend</button>
-          <a
-            href={pin.mediaUrl}
-            target="_blank"
-            rel="noreferrer noopener"
-            class="px-[14px] py-[9px] bg-surface text-ink-2 border border-line-2 rounded-full text-[13.5px] font-medium leading-none cursor-pointer no-underline transition-colors duration-150 ease-soft hover:bg-surface-2"
-          >
-            Open original
-          </a>
-          <button
-            type="button"
-            data-lightbox-action="nsfw"
-            disabled={$actionPending}
-            onclick={nsfwAction}
-            class="px-[14px] py-[9px] bg-surface text-ink-2 border border-line-2 rounded-full text-[13.5px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-surface-2 disabled:opacity-50 disabled:cursor-default"
-          >
-            {pin.isNSFW ? "Unflag NSFW" : "Flag NSFW"}
-          </button>
-          <button
-            type="button"
-            data-lightbox-action="reannotate"
-            disabled={$actionPending}
-            onclick={reannotateAction}
-            class="px-[14px] py-[9px] bg-surface text-ink-2 border border-line-2 rounded-full text-[13.5px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-surface-2 disabled:opacity-50 disabled:cursor-default"
-          >
-            Re-annotate
-          </button>
-          <button
-            type="button"
-            data-lightbox-action="delete"
-            disabled={$actionPending}
-            onclick={() => (deleteTarget = pin)}
-            class="px-[14px] py-[9px] bg-surface text-bad border border-bad/40 rounded-full text-[13.5px] font-medium leading-none cursor-pointer transition-colors duration-150 ease-soft hover:bg-[color-mix(in_oklab,#f4d8d6_60%,white_40%)] disabled:opacity-50 disabled:cursor-default"
-          >
-            Delete…
-          </button>
+          <div id="lightbox-more" class="absolute bottom-full inset-x-0 grid grid-cols-2 gap-2 p-3 bg-surface border-t border-line shadow-lg max-h-[40vh] overflow-auto">
+            <button type="button" class={menuBtn} onclick={() => { if (addLibraryReference(pin)) close(); }}>Add to Blend</button>
+            <button type="button" class={menuBtn} onclick={() => { if (addLibraryReference(pin, "avoid")) close(); }}>Avoid in Blend</button>
+            <a href={pin.mediaUrl} target="_blank" rel="noreferrer noopener" class="{menuBtn} inline-flex items-center justify-center no-underline">Open original</a>
+            <button type="button" data-lightbox-action="nsfw" disabled={$actionPending} onclick={nsfwAction} class={menuBtn}>
+              {pin.isNSFW ? "Unflag NSFW" : "Flag NSFW"}
+            </button>
+            <button type="button" data-lightbox-action="reannotate" disabled={$actionPending} onclick={reannotateAction} class={menuBtn}>Re-annotate</button>
+            <button type="button" data-lightbox-action="delete" disabled={$actionPending} onclick={() => (deleteTarget = pin)} class="{menuBtn} !text-bad !border-bad/40">Delete…</button>
           </div>
         {/if}
         {#if $blendDraft.error}
-          <p role="status" class="text-sm text-bad">{$blendDraft.error}</p>
+          <p role="status" class="m-0 mt-2 text-sm text-bad">{$blendDraft.error}</p>
         {/if}
         {#if $actionError}
-          <p role="alert" class="mt-3 mb-0 px-3 py-2 rounded-[10px] bg-bad/10 text-bad text-[13px]">
-            {$actionError}
-          </p>
+          <p role="alert" class="mt-2 mb-0 px-3 py-2 rounded-[10px] bg-bad/10 text-bad text-[13px]">{$actionError}</p>
         {/if}
       </div>
-      </div>
     </div>
-  </div>
+  </aside>
 
   {#if deleteTarget}
     <ConfirmDialog

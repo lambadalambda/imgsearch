@@ -6,7 +6,7 @@
   import SettingsPane from "./components/SettingsPane.svelte";
   import DuplicatesPane from "./components/DuplicatesPane.svelte";
   import ResultGrid from "./components/ResultGrid.svelte";
-  import Lightbox from "./components/Lightbox.svelte";
+  import DetailsPanel from "./components/DetailsPanel.svelte";
   import Upload from "./components/Upload.svelte";
   import CollectionsPane from "./components/CollectionsPane.svelte";
   import CollectionPicker from "./components/CollectionPicker.svelte";
@@ -397,7 +397,7 @@
   });
 </script>
 
-<div inert={$collectionPickerTarget !== null} class="grid grid-cols-1 sm:grid-cols-[56px_minmax(0,1fr)] min-h-screen pb-20 sm:pb-0">
+<div inert={$collectionPickerTarget !== null} class="grid grid-cols-1 sm:grid-cols-[56px_minmax(0,1fr)] min-h-screen pb-20 sm:pb-0 {$lightboxPin && resultsCurrent ? 'details-open' : ''}">
   <Rail />
   <div class="min-w-0 flex flex-col">
     <TopBar />
@@ -435,7 +435,7 @@
                   clearQueryImage();
                   setLibrary();
                 }}
-                class="inline-grid place-items-center w-9 h-9 text-muted rounded-full cursor-pointer hover:bg-bg-2 hover:text-ink"
+                class="inline-grid place-items-center w-11 h-11 sm:w-9 sm:h-9 text-muted rounded-full cursor-pointer hover:bg-bg-2 hover:text-ink"
               >
                 ×
               </button>
@@ -494,7 +494,7 @@
   </div>
 </div>
 
-{#if resultsCurrent}<Lightbox />{/if}
+{#if resultsCurrent}<DetailsPanel />{/if}
 <Upload />
 <Feed />
 {#if $collectionPickerTarget}

@@ -887,11 +887,16 @@ try {
   if (process.env.ATELIER_SAFETY_ONLY) {
     const { safetyChecks } = await import("./atelier_safety_test.mjs");
     await safetyChecks(browser, baseURL);
+    const { detailsPanelChecks } = await import("./atelier_details_panel_test.mjs");
+    await detailsPanelChecks(browser, baseURL);
   } else if (process.env.ATELIER_RESULTS_ONLY) {
     const { resultStateChecks } = await import("./atelier_result_state_test.mjs");
     await resultStateChecks(browser, baseURL);
   } else if (process.env.ATELIER_SETTINGS_ONLY) {
     await settingsDraftChecks(browser, baseURL, settingsState);
+  } else if (process.env.ATELIER_PANEL_ONLY) {
+    const { detailsPanelChecks } = await import("./atelier_details_panel_test.mjs");
+    await detailsPanelChecks(browser, baseURL);
   } else if (process.env.ATELIER_LIGHTBOX_ONLY) {
     await lightboxChecks(browser, baseURL, sampleImages);
   } else {
@@ -908,6 +913,8 @@ try {
     await resultStateChecks(browser, baseURL);
     const { safetyChecks } = await import("./atelier_safety_test.mjs");
     await safetyChecks(browser, baseURL);
+    const { detailsPanelChecks } = await import("./atelier_details_panel_test.mjs");
+    await detailsPanelChecks(browser, baseURL);
   }
 } finally {
   if (browser) await browser.close();
@@ -1806,17 +1813,10 @@ async function smokeChecks(browser) {
     () => Boolean(document.querySelector("[data-lightbox]")?.contains(document.activeElement)),
   );
   if (!focusInsideOnOpen) {
-    throw new Error("expected focus to move into the lightbox dialog on open");
+    throw new Error("expected focus to move into the details panel on open");
   }
-  for (let i = 0; i < 10; i += 1) {
-    await page.keyboard.press("Tab");
-    const stillInside = await page.evaluate(
-      () => Boolean(document.querySelector("[data-lightbox]")?.contains(document.activeElement)),
-    );
-    if (!stillInside) {
-      throw new Error(`expected Tab to stay trapped inside the lightbox (escaped on press ${i + 1})`);
-    }
-  }
+  // On desktop the panel is docked and not modal, so Tab may leave it; the
+  // phone sheet's focus trap is covered in atelier_details_panel_test.mjs.
   await page.keyboard.press("Escape");
   await page.locator("[data-lightbox]").waitFor({ state: "hidden", timeout: 5000 });
   const focusRestored = await focusOpener.evaluate((opener) => opener === document.activeElement);

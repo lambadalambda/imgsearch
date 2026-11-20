@@ -252,6 +252,12 @@ export const thumbSize = persistedStore<number>("thumbSize", THUMB_SIZE.fallback
   return Number.isFinite(value) && value >= THUMB_SIZE.min && value <= THUMB_SIZE.max ? value : undefined;
 });
 
+/** Descriptions are long. The details panel shows four lines unless the user asked for all of it. */
+export const descriptionOpen = persistedStore<boolean>("descriptionOpen", false, (raw) =>
+  raw === "true" ? true : raw === "false" ? false : undefined,
+);
+
+/** The item shown in the details panel. null = closed. */
 export const lightboxPin = writable<Pin | null>(null);
 
 export interface StatsSnapshot extends StatsResponse {

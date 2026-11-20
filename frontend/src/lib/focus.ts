@@ -2,12 +2,18 @@ export interface FocusTrapOptions {
   /** Selector for the element to focus on mount instead of the first
    *  focusable, e.g. a play/pause control rather than the close button. */
   initial?: string;
+  /** Keep Tab inside the node. Turn off for a panel that is not modal:
+   *  focus still moves in on mount and is restored on destroy. */
+  trap?: boolean;
+  /** Where focus goes on destroy, when the opener is no longer the right place. */
+  returnTo?: () => HTMLElement | null;
 }
 
-/** Svelte action for modal dialogs: moves focus into the node on mount,
- *  keeps Tab/Shift+Tab cycling inside it, and restores focus to the
- *  previously focused element when the node is destroyed. */
-export function focusTrap(node: HTMLElement, options: FocusTrapOptions = {}) {
+/** Svelte action for dialogs and panels: moves focus into the node on mount,
+ *  keeps Tab/Shift+Tab cycling inside it (unless `trap` is false), and
+ *  restores focus when the node is destroyed. */
+export function focusTrap(node: HTMLElement, initialOptions: FocusTrapOptions = {}) {
+  let options = initialOptions;
   const previous =
     document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
@@ -31,7 +37,7 @@ export function focusTrap(node: HTMLElement, options: FocusTrapOptions = {}) {
   (initial ?? focusables()[0] ?? node).focus();
 
   function onKeydown(event: KeyboardEvent) {
-    if (event.key !== "Tab") return;
+    if (event.key !== "Tab" || options.trap === false) return;
     const els = focusables();
     if (els.length === 0) {
       event.preventDefault();
@@ -52,9 +58,12 @@ export function focusTrap(node: HTMLElement, options: FocusTrapOptions = {}) {
 
   node.addEventListener("keydown", onKeydown);
   return {
+    update(next: FocusTrapOptions = {}) {
+      options = next;
+    },
     destroy() {
       node.removeEventListener("keydown", onKeydown);
-      previous?.focus();
+      (options.returnTo?.() ?? previous)?.focus();
     },
   };
 }

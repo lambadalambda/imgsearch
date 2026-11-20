@@ -56,6 +56,14 @@ body {
   color: var(--color-ink);
 }
 
+/* The details panel docks beside the results on wide screens; keep in sync
+ * with DOCKED_QUERY in DetailsPanel.svelte. */
+@media (min-width: 900px) {
+  .details-open {
+    padding-right: 420px;
+  }
+}
+
 body.modal-open {
   overflow: hidden;
 }

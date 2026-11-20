@@ -154,6 +154,7 @@
   data-pin-media-type={pin.mediaType}
   data-pin-anchor={pin.isAnchor ? "true" : undefined}
   data-pin-nsfw={nsfwFlagged ? "true" : undefined}
+  data-pin-open={$lightboxPin?.key === pin.key ? "true" : undefined}
   class="tile relative {menuOpen ? 'menu-open z-30' : ''}"
   style:width={`${width}px`}
   style:height={`${height}px`}
@@ -175,7 +176,9 @@
       decoding="async"
       class="block w-full h-full object-cover"
     />
-    {#if pin.isAnchor}
+    {#if $lightboxPin?.key === pin.key}
+      <span class="absolute inset-0 rounded border-[3px] border-ink pointer-events-none"></span>
+    {:else if pin.isAnchor}
       <span class="absolute inset-0 rounded border-[3px] border-accent pointer-events-none"></span>
     {/if}
     <span class="absolute top-1.5 left-1.5 flex flex-col items-start gap-1">
