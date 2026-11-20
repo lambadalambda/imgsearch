@@ -168,18 +168,27 @@ func (h *Handler) handleByImageSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	indexDebug := vectorindex.SearchDebug{}
 	searchCtx := vectorindex.WithSearchDebug(r.Context(), &indexDebug)
-	hits, err := h.Index.Search(searchCtx, h.ModelID, vec, searchLimit)
-	if err != nil {
-		httputil.WriteJSONError(w, http.StatusInternalServerError, "search failed")
-		return
-	}
-	results, err := h.enrich(r.Context(), hits, includeNSFW)
-	if err != nil {
-		httputil.WriteJSONError(w, http.StatusInternalServerError, "result enrich failed")
-		return
-	}
-	for _, reference := range excluded {
-		results = filterSimilarSearchAnchor(results, reference.ImageID, &reference)
+	var results []SearchResult
+	for {
+		hits, err := h.Index.Search(searchCtx, h.ModelID, vec, searchLimit)
+		if err != nil {
+			httputil.WriteJSONError(w, http.StatusInternalServerError, "search failed")
+			return
+		}
+		results, err = h.enrich(r.Context(), hits, includeNSFW)
+		if err != nil {
+			httputil.WriteJSONError(w, http.StatusInternalServerError, "result enrich failed")
+			return
+		}
+		for _, reference := range excluded {
+			results = filterSimilarSearchAnchor(results, reference.ImageID, &reference)
+		}
+		// Hidden items, avoided references and per-video collapse remove hits.
+		// Widen until the page is full or the index has no more matches.
+		if len(results) >= limit || len(hits) < searchLimit {
+			break
+		}
+		searchLimit *= 2
 	}
 	if len(results) > limit {
 		results = results[:limit]

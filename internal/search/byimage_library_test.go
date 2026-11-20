@@ -52,6 +52,36 @@ func TestSearchByImageLibraryBlend(t *testing.T) {
 	}
 }
 
+// Frames of one video collapse into one result, so a fixed candidate window
+// can return a short page although the index has more matches.
+func TestSearchByImageWidensPastVideoFrames(t *testing.T) {
+	db := setupSearchDB(t)
+	if _, err := db.Exec(`INSERT INTO image_embeddings(image_id, model_id, dim, vector_blob) VALUES (2,1,2,?);
+INSERT INTO videos(id,sha256,original_name,storage_path,mime_type,duration_ms,width,height,frame_count) VALUES (7,'v','v.mp4','v','video/mp4',1000,100,100,20)`, vectorindex.FloatsToBlob([]float32{0, 9})); err != nil {
+		t.Fatal(err)
+	}
+	var hits []vectorindex.SearchHit
+	for i := int64(0); i < 20; i++ {
+		id := 100 + i
+		if _, err := db.Exec(`INSERT INTO images(id,sha256,original_name,storage_path,mime_type,width,height) VALUES (?,?,'f.jpg','f','image/jpeg',100,100);
+INSERT INTO video_frames(video_id,image_id,frame_index,timestamp_ms) VALUES (7,?,?,?)`, id, fmt.Sprint("f", id), id, i, i*50); err != nil {
+			t.Fatal(err)
+		}
+		hits = append(hits, vectorindex.SearchHit{ImageID: id, ModelID: 1, Distance: 0.01 * float64(i)})
+	}
+	hits = append(hits, vectorindex.SearchHit{ImageID: 1, ModelID: 1, Distance: 0.5}, vectorindex.SearchHit{ImageID: 2, ModelID: 1, Distance: 0.6})
+	h := NewHandler(&Handler{DB: db, ModelID: 1, DataDir: t.TempDir(), Embedder: &blendEmbedder{}, Index: &fakeIndex{hits: hits}})
+	for _, include := range []bool{true, false} {
+		r := blendRequest(t, nil, nil, "2")
+		r.URL.RawQuery = fmt.Sprintf("limit=3&include_nsfw=%t", include)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, r)
+		if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"total":3`) {
+			t.Fatalf("include_nsfw=%t: want 3 results, status=%d body=%s", include, rr.Code, rr.Body)
+		}
+	}
+}
+
 func TestSearchByImageLibraryReferences(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
