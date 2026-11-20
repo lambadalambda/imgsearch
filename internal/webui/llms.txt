@@ -1,0 +1,354 @@
+# imgsearch HTTP API
+
+> imgsearch is a self-hosted library for images and videos with semantic search. This file is the HTTP API reference for LLM agents. All paths are relative to the server base URL. The examples use `http://127.0.0.1:8080`.
+
+## Overview
+
+- The library holds images and videos. The server samples preview frames from each video and stores each frame as an image record. A video can also have a transcript.
+- Each item can have annotations: `title`, `summary`, `full_description` and `tags`. A model writes the annotations. A user can set the title and the tags manually.
+- Search is semantic. The server makes an embedding vector for each image, video frame and transcript. A query (text or image) becomes a vector, and the server returns the nearest items. Tag search is the exception: it matches tag text exactly.
+- Indexing and annotation are asynchronous jobs. A new upload is not immediately searchable.
+
+## Base URL and conventions
+
+- Default listen address: `127.0.0.1:8080`. Use the address that the owner gives you.
+- Responses are JSON (`Content-Type: application/json`), but `/media/*`, `/healthz` and `/llms.txt` are not.
+- Error shape: `{"error": "<message>"}` with a 4xx or 5xx status. A wrong method gets 405 with an `Allow` header. A missing backend gets 503.
+- IDs are positive integers. `image_id` and `video_id` are different ID spaces.
+- `limit`: integer from 1 to 200. A value that is missing, invalid or more than 200 is NOT clamped: the server uses the default of the endpoint.
+- `offset`: integer, 0 or more, default 0. Only the list endpoints, tag search and collection items use it. Text search and the vector searches ignore it: increase `limit` instead.
+- `include_nsfw`: boolean (`1`, `true`, `0`, `false`), default `false`. An item is NSFW when it has the tag `nsfw` (a video also when one of its frames has the tag). When the value is false, the server removes NSFW items from lists, searches and counts.
+- Media files: build the URL as `/media/` + the path field, without a leading slash on the path. The path fields are `storage_path` (original file), `thumbnail_path` (image thumbnail) and `preview_path` (video frame). Example: `storage_path` `images/ab12…` gives `GET /media/images/ab12…`.
+- Stored files have no file name extension. Read the type from `mime_type` or from the `Content-Type` response header.
+- Timestamps are text. `created_at` is UTC in the format `YYYY-MM-DD HH:MM:SS`.
+
+## Authentication
+
+By default the API is open: no credentials are necessary. If the owner sets an API key at startup (`-api-key` or `IMGSEARCH_API_KEY`) or creates an API token in Settings, each request to `/api/*` and `/media/*` must send the key or a token in the header `Authorization: Bearer <token>` or `X-Imgsearch-API-Key: <token>`. A request without a valid credential gets HTTP 401 with `{"error":"unauthorized"}`. `GET /llms.txt` is always open.
+
+```
+curl -H "Authorization: Bearer imgs_…" http://127.0.0.1:8080/api/stats
+```
+
+### Tokens
+
+- `GET /api/tokens` returns `{"tokens":[{"id":1,"name":"agent","hint":"imgs_…ab12","created_at":"…","last_used_at":"…"}],"auth_required":true|false,"env_key":true|false}`.
+- `POST /api/tokens` with JSON `{"name":"agent"}` returns 201 and `{"token":"imgs_…","id":1,"name":"agent","hint":"…","created_at":"…"}`. The full token shows only in this response. Save it.
+- `DELETE /api/tokens/{id}` returns 204.
+
+```
+curl -X POST -H "Content-Type: application/json" -d '{"name":"agent"}' http://127.0.0.1:8080/api/tokens
+```
+
+## Result fields
+
+Records from lists and searches share these fields. A field with an empty value can be absent.
+
+- `image_id`: ID of an image record. For a video record it is the ID of the first frame. For a video search result it is the ID of the frame that matched. Use it as `image_id` in similar search and Blend.
+- `video_id`: ID of the video. Present only for videos.
+- `media_type`: `image` or `video`. Image list records do not have this field.
+- `distance`: vector distance to the query. Lower is closer. `0` is the anchor or a tag search result. The web UI shows `1 - distance` as the match score.
+- `match_timestamp_ms`: position of the matched frame in the video, in milliseconds.
+- `storage_path`: path of the original file. For a video it is the video file.
+- `thumbnail_path`: path of a WebP thumbnail (longest side 640 px). Images only. The server makes the file on the first request.
+- `preview_path`: path of a frame image of a video (the first frame in lists, the matched frame in searches).
+- `width`, `height`: pixel size of the original. `preview_width`, `preview_height`: size of the preview frame (video lists).
+- `duration_ms`, `frame_count`: video length and number of sampled frames.
+- `original_name`, `mime_type`: upload file name and media type.
+- `title`: short title. If there is no title, the server takes the first sentence of the description.
+- `summary`: short description. `description` always has the same value as `summary`.
+- `full_description`: long description. If it is empty, the server uses the summary.
+- `tags`: list of tag strings.
+- `transcript_text`: transcript of a video.
+- `annotation_state`: `queued`, `annotating`, `failed`, `done` or `none`. List and get records only.
+- `annotation_updated_at`: time of the last annotation, or an empty string.
+- `index_state`: state of the embedding job: `pending`, `leased`, `done` or `failed`. An item is searchable when the value is `done`. List and get records only.
+- `created_at`, `captured_at`: upload time, and EXIF capture time (upload time if unknown).
+- `is_anchor`: `true` on the reference item of a similar search.
+- `search_source`: `tag` on tag search results. Then `distance` has no meaning.
+- `random_rank`, `recent`: only with `order=random`.
+
+Search responses have the shape `{"results":[…],"total":N,"debug":{…}}`. For vector searches `total` is the number of returned results, not the number of all matches. `debug` has timing data.
+
+## Images
+
+### GET /api/images
+Lists standalone images (video frames are not included).
+- Query: `limit` (default 50), `offset`, `include_nsfw`, `order` (`newest` default, `captured`, `random`), `seed` (integer, for `random`), `recent_ids` (comma list, maximum 200, for `random`: these IDs sort last).
+- Response: `{"images":[record…],"total":N}`. `total` counts all visible images.
+```
+curl "http://127.0.0.1:8080/api/images?limit=50&offset=0"
+```
+
+### GET /api/images/{id}
+Returns one image record. There is no NSFW filter. Status 404 if the ID is unknown.
+```
+curl http://127.0.0.1:8080/api/images/42
+```
+
+### PATCH /api/images/{id}
+Sets the manual title, the tags, or both.
+- JSON body: `title` (string, maximum 300 characters; an empty string removes the manual title) and `tags` (list of strings, maximum 100 tags, each maximum 64 characters). Send one or both. Unknown fields cause 400.
+- `tags` replaces the full tag list. To add one tag, read the record, append the tag, and send the full list.
+- Manual titles and tag edits stay after a new annotation.
+- Response: the updated record. Status 400 (invalid ID or body), 404.
+```
+curl -X PATCH -H "Content-Type: application/json" -d '{"title":"Harbour at dusk","tags":["harbour","boats"]}' http://127.0.0.1:8080/api/images/42
+```
+
+### POST /api/images/{id}/toggle-nsfw
+Adds or removes the tag `nsfw`. Response: `{"is_nsfw":true|false}`. Status 404 if unknown.
+```
+curl -X POST http://127.0.0.1:8080/api/images/42/toggle-nsfw
+```
+
+### POST /api/images/{id}/reannotate
+EXPENSIVE. Queues a new annotation for one image. The server immediately removes the generated title, summary, description and tags, and keeps manual ones. Response: 202 with an empty body. Status 404 if unknown.
+```
+curl -X POST http://127.0.0.1:8080/api/images/42/reannotate
+```
+
+### DELETE /api/images/{id}
+DESTRUCTIVE. Removes the image record, its embeddings and its jobs. There is no undo. The file stays on disk but is no longer in the library.
+- Response: 204. Status 404 if unknown. Status 409 if the image is a video frame (delete the video instead).
+```
+curl -X DELETE http://127.0.0.1:8080/api/images/42
+```
+
+## Videos
+
+The video endpoints have the same behaviour as the image endpoints, with `video_id` in the path.
+
+- `GET /api/videos`: same query parameters as `GET /api/images` (`order=captured` is the same as `newest`). Response: `{"videos":[record…],"total":N}`.
+- `GET /api/videos/{id}`: one video record, with `transcript_text`, `preview_path`, `duration_ms`, `frame_count`.
+- `PATCH /api/videos/{id}`: same body as for images.
+- `POST /api/videos/{id}/toggle-nsfw`: response `{"is_nsfw":true|false}`.
+- `POST /api/videos/{id}/reannotate`: EXPENSIVE. Response 202. The old annotation stays until the new one is ready.
+- `DELETE /api/videos/{id}`: DESTRUCTIVE. Removes the video, its frames, its transcript embeddings and its jobs. Response 204. Files stay on disk.
+```
+curl "http://127.0.0.1:8080/api/videos?limit=20"
+curl -X DELETE http://127.0.0.1:8080/api/videos/7
+```
+
+## Search
+
+All search endpoints are below `/api/search/`. A video shows as one result (its best frame or its transcript).
+
+### GET /api/search/text
+Finds images and videos for a text query.
+- `q` (string, mandatory): the query.
+- `media`: `all` (default), `images` or `videos`.
+- `neg` (string, maximum 500 characters): text to move the results away from.
+- `tag` (repeat the parameter) or `tags` (comma list): keep only results with these tags. `tag_mode`: `all` (default here) or `any`.
+- `limit` (default 20), `include_nsfw`. No `offset`.
+- Response: search response, sorted by `distance` from low to high.
+- Status 400 (`missing query`, invalid `media`, `neg` too long), 503 if the embedder is not available.
+```
+curl "http://127.0.0.1:8080/api/search/text?q=red+bicycle+in+the+rain&media=images&limit=10"
+```
+
+### GET /api/search/similar
+Finds items that look like a library item.
+- `image_id` (mandatory): for a video, use the `image_id` of the video record or of a search result.
+- `limit` (default 20), `include_nsfw`.
+- Response: search response. The first result is the reference item with `is_anchor: true` and `distance: 0`. It counts toward `limit`.
+- Status 400 (missing or invalid `image_id`), 404 `image not indexed`.
+```
+curl "http://127.0.0.1:8080/api/search/similar?image_id=42&limit=12"
+```
+
+### POST /api/search/by-image (Blend)
+Searches with example images, with library items, with text, or with a mix. The body is `multipart/form-data`.
+- `file` (file, repeat): image to search for. Formats: JPEG, PNG, WebP, GIF, AVIF.
+- `image_id` (integer, repeat): library image to search for. The server uses its stored vector.
+- `negative_file` (file, repeat): image to move the results away from.
+- `negative_image_id` (integer, repeat): library image to move the results away from. The server removes these items from the results.
+- `text` (string): text that the server blends with the images.
+- `text_weight` (number from 0 to 1, default 0.5): weight of the text against the image group. Send it one time at most.
+- Query: `limit` (default 20), `include_nsfw`.
+- Rules: send 1 to 8 references in total (the four reference fields together). Send one positive reference or a non-empty `text`. All files together: maximum 64 MiB. Each ID only one time.
+- Response: search response. Positive library references can be in the results.
+- Status 400 (rule not obeyed, unsupported image format), 404 `image reference not found` (also for a hidden NSFW item), 409 (the image has no embedding yet), 413 (too large).
+```
+curl -X POST -F "file=@/tmp/example.jpg" -F "image_id=42" -F "text=at night" -F "text_weight=0.3" "http://127.0.0.1:8080/api/search/by-image?limit=12"
+```
+
+### GET /api/search/tags
+Finds items by tag. The match is exact and ignores letter case.
+- `tag` (repeat) or `tags` (comma list). If both are absent, the server reads `q` as a comma list. One tag is mandatory.
+- `tag_mode`: `any` (default here) or `all`.
+- `limit` (default 24), `offset` (maximum 1000000), `include_nsfw`.
+- Response: `{"results":[…],"total":N}`. `total` counts all matches. Results have `search_source: "tag"`. The order is: most matched tags first, then newest ID first.
+- Status 400 `missing tag`.
+```
+curl "http://127.0.0.1:8080/api/search/tags?tag=cat&tag=sofa&tag_mode=all&limit=24"
+```
+
+### GET /api/search/tag-cloud
+Lists the tags in the library with their item counts.
+- `limit` (default 60, maximum 120), `min_count` (1 to 1000, default 1), `q` (tag prefix), `include_nsfw`.
+- Response: `{"tags":[{"tag":"cat","count":12}]}`. Tags are lower case, sorted by count from high to low.
+```
+curl "http://127.0.0.1:8080/api/search/tag-cloud?limit=100&q=ca"
+```
+
+### GET /api/search/similar-videos
+Finds videos that look like a video. The response has only videos and does not include the seed video.
+- `video_id` (mandatory).
+- `seed_image_id`: frame of that video to search from. Default: the first indexed frame.
+- `limit` (default 40), `include_nsfw`.
+- `seen` (comma list of video IDs, maximum 1000): videos to exclude.
+- `prefer_tags`, `avoid_tags` (comma lists): move results with these tags up or down.
+- `positive_image_ids`, `soft_negative_image_ids` (comma lists, maximum 8 each): frames of videos in `seen` that the user liked or skipped. They adjust the query vector.
+- Status 400 (missing or invalid ID, `seed_image_id` not in the video), 404 (no indexed frames).
+```
+curl "http://127.0.0.1:8080/api/search/similar-videos?video_id=7&limit=12&seen=3,9"
+```
+
+## Upload
+
+### POST /api/upload
+Adds images and videos to the library. The body is `multipart/form-data`.
+- `file` (file, repeat): 1 to 32 files for each request.
+- Formats: PNG, JPEG, WebP, AVIF; MP4, QuickTime, WebM, Matroska. The server reads the format from the file content.
+- Default size limits: 64 MiB for each image, 2048 MiB for each video. The owner can change them.
+- Response: `{"uploads":[…],"created":N,"duplicates":N,"failed":N}`. Each entry has `filename`, `media_type`, `image_id` or `video_id`, `sha256`, `duplicate` (true if the file was already in the library), `replaced_image_id` (if the upload replaced a smaller duplicate), or `error`.
+- Status 201 (one or more new items, no failure), 200 (only duplicates), 207 (some files failed), 400 (all files failed, or no `file` field, or more than 32 files), 413 (a file is too large; body `{"error","filename","media_type","limit_bytes"}`; the server stores nothing from the batch).
+- Indexing and annotation start after the upload. Use `GET /api/media/status` to see the progress.
+```
+curl -X POST -F "file=@/tmp/a.jpg" -F "file=@/tmp/b.mp4" http://127.0.0.1:8080/api/upload
+```
+
+## Media status
+
+### GET /api/media/status
+Returns the job states of specified items.
+- `images`, `videos`: comma lists of IDs. Maximum 500 IDs in total (400 if more). Unknown IDs are not in the response.
+- Response: `{"images":[{"image_id","index_state","annotation_state","annotation_updated_at"}],"videos":[{"video_id","annotation_state","annotation_updated_at"}]}`.
+```
+curl "http://127.0.0.1:8080/api/media/status?images=42,43&videos=7"
+```
+
+## Collections
+
+A collection is a named list of references to images and videos. An item can be in many collections. In the paths, `{kind}` is `image` or `video` and `{media_id}` is the `image_id` or the `video_id`.
+
+- `GET /api/collections`: response `{"collections":[{"id","name","created_at"}]}`, newest first. With `media_type` and `media_id`, the response has only the collections that contain that item. With `summary=true` (and optional `include_nsfw`), each entry also has `item_count`, `visible_count` and `covers` (maximum 4 entries of `{"media_type","media_id","thumbnail_path"}`).
+- `POST /api/collections`: JSON `{"name":"…"}` (1 to 100 characters, no control characters). Response 201 with the collection and a `Location` header.
+- `GET /api/collections/{id}`: one collection. Status 404 `collection not found`.
+- `PATCH /api/collections/{id}`: JSON `{"name":"…"}` renames the collection. Response: the collection.
+- `DELETE /api/collections/{id}`: DESTRUCTIVE. Removes the collection and its memberships. The media items stay in the library. Response 204.
+- `GET /api/collections/{id}/items`: query `limit` (default 50), `offset`, `include_nsfw`. Response `{"items":[{"media_type":"image","image":{record}} or {"media_type":"video","video":{record}}],"total":N,"item_count":N}`. `total` counts visible items, `item_count` counts all items. Newest additions are first.
+- `PUT /api/collections/{id}/items/{kind}/{media_id}`: adds the item. Response 204. To add an item again has no effect. Status 404 (`collection not found`, `media not found`), 409 if the image is a video frame (add the video instead).
+- `DELETE /api/collections/{id}/items/{kind}/{media_id}`: removes the item from the collection. Response 204. The item stays in the library.
+```
+curl -X POST -H "Content-Type: application/json" -d '{"name":"Bicycles"}' http://127.0.0.1:8080/api/collections
+curl -X PUT http://127.0.0.1:8080/api/collections/3/items/image/42
+curl "http://127.0.0.1:8080/api/collections/3/items?limit=50"
+```
+
+## Stats and jobs
+
+### GET /api/stats
+Returns library counts and job queue data.
+- Response fields: `images_total` (includes video frames), `standalone_images_total`, `video_frame_images_total`, `videos_total`, `queue` (embedding jobs: `total`, `pending`, `leased`, `done`, `failed`, `missing`, and more), `job_kinds` (the same counters for each job kind), `image_annotation_missing`, `video_annotation_missing`, `video_transcription_missing` (and the related `_expected` fields), `recent_failures` (list of `{"job_id","kind","media_type","image_id","video_id","original_name","attempts","last_error","updated_at"}`), `capabilities` (`worker`, `annotations`, `transcription`), `build` (`version`, `commit`, `date`).
+```
+curl http://127.0.0.1:8080/api/stats
+```
+
+### POST /api/jobs/reannotate-all
+EXPENSIVE. Queues a new annotation for every standalone image, every video, or both. This can keep the annotation model busy for hours. Old annotations stay until the new ones are ready.
+- Query: `media` = `all` (default), `images` or `videos`.
+- Response: `{"queued_images":N,"queued_videos":N,"skipped_leased":N}`.
+```
+curl -X POST "http://127.0.0.1:8080/api/jobs/reannotate-all?media=images"
+```
+
+### POST /api/jobs/retry-failed
+Sets failed jobs back to pending.
+- Query: `kind` = `embed_image`, `annotate_image`, `annotate_video` or `transcribe_video`. Always send `kind`. Without it, the server retries all failed jobs and also queues all missing work (EXPENSIVE).
+- Response: `{"retried":N,"enqueued_missing":N}`. Status 400 `unknown job kind`, 409 if that capability is disabled.
+```
+curl -X POST "http://127.0.0.1:8080/api/jobs/retry-failed?kind=annotate_image"
+```
+
+## Settings
+
+The settings control the annotation backend and the transcription model. Do not change them unless the owner tells you to.
+
+### GET /api/settings
+Response: `version`, `annotation`, `transcription_models` (list of `{"id","name","size_bytes",…}`), `native_variant_locked`, `annotations_disabled`, `active` (backend in use: `backend`, `model`, `detail`, `settings_version`, `source`) or `active_error`.
+- `annotation` has: `backend` (`native` or `openai`), `native_variant` (`e4b` or `26b`), `openai` (`base_url`, `api_key_set`, `model`, `timeout_seconds`, `concurrency`), `transcription_model`, `video_mode` (`frame_descriptions` or `direct_frames`), `video_frame_count` (1 to 32), `output_tokens` (`image`, `image_retry`, `video_frame`, `video_frame_retry`, `video`, `video_retry`). The response never contains the API key of the remote server.
+```
+curl http://127.0.0.1:8080/api/settings
+```
+
+### PUT /api/settings
+DESTRUCTIVE. Replaces the annotation settings. A wrong value stops annotations, and an `openai` backend sends library images to the server at `base_url`.
+- JSON body: `{"annotation":{…},"clear_api_key":false}`. `annotation` has the fields from GET, but `openai.api_key` (string) replaces `api_key_set`. An empty or absent `api_key` keeps the stored key. `clear_api_key: true` removes it. If `openai` is absent, the stored block stays. If `transcription_model`, `video_mode`, `video_frame_count` or `output_tokens` are absent, the stored values stay.
+- Limits for `openai`: `base_url` must be an http or https URL, `timeout_seconds` 0 to 3600, `concurrency` 1 to 64.
+- Response: the same shape as GET. Status 400 with the validation message, 413 if the body is more than 64 KiB.
+```
+curl -X PUT -H "Content-Type: application/json" -d '{"annotation":{"backend":"native","native_variant":"e4b"}}' http://127.0.0.1:8080/api/settings
+```
+
+### POST /api/settings/annotation/test
+Tests the connection to a remote annotation server. It does not save. The server sends a request to `openai.base_url`.
+- JSON body: same as PUT, with `backend: "openai"`.
+- Response: 200 `{"ok":true}` or 200 `{"ok":false,"error":"…"}`. Status 400 (invalid settings or other backend), 503 if the test is not available.
+
+### POST /api/settings/annotation/models
+Lists the model IDs of a remote annotation server. It does not save. `openai.model` can be empty.
+- JSON body: same as the test endpoint.
+- Response: 200 `{"models":["…"]}`, or 200 `{"models":[],"error":"…"}` if the server does not answer.
+```
+curl -X POST -H "Content-Type: application/json" -d '{"annotation":{"backend":"openai","native_variant":"e4b","openai":{"base_url":"http://127.0.0.1:1234/v1","model":"","timeout_seconds":120,"concurrency":2}}}' http://127.0.0.1:8080/api/settings/annotation/models
+```
+
+## Duplicates
+
+### GET /api/duplicates
+Finds groups of standalone images that look almost the same (perceptual hash).
+- Query: `distance` (0 to 7, default 4; a higher value finds more groups), `include_nsfw`.
+- Response: `{"groups":[{"items":[image record…]}],"max_distance":N,"scanned":N,"unhashed":N}`. Each group has 2 or more items, largest image first. Items can have `file_size_bytes`.
+```
+curl "http://127.0.0.1:8080/api/duplicates?distance=4"
+```
+
+### POST /api/duplicates
+DESTRUCTIVE when `confirm` is true. Merges one duplicate group into one image (the keeper) and removes the other image records. There is no undo. Files stay on disk.
+- JSON body: `keeper_id` (integer, must be in `group_ids`), `group_ids` (list of 2 to 500 image IDs: the complete group from GET), `distance` and `include_nsfw` (the same values as in the GET request), `confirm` (boolean, default false), `preview_token` (string, for confirm).
+- Step 1: send the body without `confirm`. The response is a preview: `{"keeper_id","removed_ids":[…],"affected_collections":N,"file_policy":"retained","conflicts":[…],"preview_token":"…"}`. Nothing changes.
+- Step 2: if `conflicts` is empty, send the same body with `confirm: true` and the `preview_token`. The server merges manual titles, tags and collection memberships into the keeper and removes the other records.
+- Status 400 (invalid body), 409 (the group changed, the token is old, or conflicts remain: get the groups again).
+```
+curl -X POST -H "Content-Type: application/json" -d '{"keeper_id":42,"group_ids":[42,57],"distance":4,"include_nsfw":false}' http://127.0.0.1:8080/api/duplicates
+```
+
+## Live updates (WebSocket)
+
+### GET /api/live
+Opens a WebSocket. The server sends a JSON message when the library or the queue changes (at most one message for each push interval, default 2 seconds), and one message immediately after the connection opens.
+- Query: `include_nsfw`.
+- Message: `{"type":"snapshot","images":{"images":[…],"total":N},"videos":{"videos":[…],"total":N},"stats":{…},"sent_at":"…"}`. The lists are the newest items (same shape as `GET /api/images` and `GET /api/videos`). `stats` has the shape of `GET /api/stats`.
+- The server does not read client messages. If you send an `Origin` header, it must agree with the `Host` header.
+- An agent that polls can use `GET /api/media/status` and `GET /api/stats` instead.
+
+## Media files and other paths
+
+- `GET /media/images/{name}` and `GET /media/videos/{name}`: the stored files (also `HEAD`, and `Range` for videos). Build the path from `storage_path` or `preview_path`. Status 404 if the file does not exist.
+- `GET /media/images/thumbnails/{image_id}.webp`: WebP thumbnail of an image. This is the usual value of `thumbnail_path`.
+- `GET /healthz`: returns the text `ok`.
+- `GET /llms.txt`: this file.
+```
+curl -o best.jpg http://127.0.0.1:8080/media/images/3f5a…
+```
+
+## Common tasks
+
+1. Find images of a subject and download the best match: `GET /api/search/text?q=<subject>&media=images&limit=10`. The first result has the lowest `distance`. Download `GET /media/<storage_path>`. Use `mime_type` to select the file name extension.
+2. Find items similar to a known item: `GET /api/search/similar?image_id=<id>`. Ignore the result with `is_anchor: true`. For a video, get `image_id` from `GET /api/videos/<video_id>`, or use `GET /api/search/similar-videos?video_id=<video_id>`.
+3. Search with an example image file: `POST /api/search/by-image` with the multipart field `file`. Add `text` to adjust the search, for example `text=in winter`.
+4. Add a tag to an item: `GET /api/images/<id>`, copy `tags`, append the new tag, then `PATCH /api/images/<id>` with `{"tags":[…all tags…]}`. For a video use `/api/videos/<video_id>`.
+5. Save search results into a new collection: `POST /api/collections` with `{"name":"…"}` and read `id`. For each result, call `PUT /api/collections/<id>/items/image/<image_id>` if `media_type` is `image`, or `PUT /api/collections/<id>/items/video/<video_id>` if `media_type` is `video`. Do not add the `image_id` of a video result: it is a frame and gets 409.
+6. Upload a file and wait until it is searchable: `POST /api/upload`, read `image_id` or `video_id`, then poll `GET /api/media/status` until `index_state` is `done` (images) and, if you need the annotations, until `annotation_state` is `done`. For a video, read `index_state` from `GET /api/videos/<video_id>`.

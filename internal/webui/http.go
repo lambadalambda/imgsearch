@@ -9,10 +9,17 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 //go:embed all:atelier/dist
 var atelierFiles embed.FS
+
+// llmsText is the HTTP API reference for LLM agents, served at /llms.txt.
+// It is outside /api, so an agent can read it before it has a token.
+//
+//go:embed llms.txt
+var llmsText []byte
 
 const atelierMissingMessage = `<!doctype html>
 <html lang="en">
@@ -69,6 +76,10 @@ func NewHandler(dataDir string) http.Handler {
 	mux.Handle("/assets/", http.FileServer(http.FS(atelierAssets)))
 	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, atelierAssets, "favicon.ico")
+	})
+	mux.HandleFunc("/llms.txt", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(llmsText))
 	})
 	mux.HandleFunc("/", atelierIndexHandler(atelierIndex, hasAtelier))
 

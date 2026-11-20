@@ -338,3 +338,25 @@ func TestMediaDirectoryPathsAreNotListed(t *testing.T) {
 		t.Fatalf("file still served: got=%d body=%q", rr.Code, rr.Body.String())
 	}
 }
+
+// /llms.txt is the API reference for LLM agents. It is outside /api, so an
+// agent can read how to authenticate before it has a token.
+func TestLLMSTextIsServedOutsideTheProtectedPaths(t *testing.T) {
+	h := httputil.NewAPIAuthMiddleware("secret")(NewHandler(t.TempDir()))
+	req := httptest.NewRequest(http.MethodGet, "/llms.txt", nil)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status: got=%d want=%d", rr.Code, http.StatusOK)
+	}
+	if ct := rr.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/markdown") {
+		t.Fatalf("content type: %q", ct)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"# ", "Authorization: Bearer", "/api/search/text", "/api/tokens"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("API reference must mention %q", want)
+		}
+	}
+}
