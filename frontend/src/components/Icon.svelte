@@ -20,7 +20,22 @@
     | "chevron-up"
     | "chevron-down"
     | "chevron-left"
-    | "chevron-right";
+    | "chevron-right"
+    | keyof typeof STROKES;
+
+  // Simple stroke icons share one template; the markup below is static.
+  const STROKES = {
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    minus: '<path d="M5 12h14"/>',
+    similar: '<rect x="3" y="3" width="11" height="11" rx="2"/><rect x="10" y="10" width="11" height="11" rx="2"/>',
+    save: '<path d="M6 4h12v16l-6-4-6 4z"/>',
+    more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+    expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
+    "eye-off": '<path d="M3 3l18 18M10.6 6.2A9.6 9.6 0 0 1 12 6c5 0 9 6 9 6a15 15 0 0 1-2.6 3.1M6.5 7.6A15.6 15.6 0 0 0 3 12s4 6 9 6c1.3 0 2.5-.3 3.6-.8"/>',
+    eye: '<path d="M3 12s4-6 9-6 9 6 9 6-4 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/>',
+    sort: '<path d="M4 7h10m4 0h2M4 17h4m4 0h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+  } as const;
 
   interface Props {
     name: IconName;
@@ -178,5 +193,12 @@
   <svg viewBox="0 0 24 24" data-icon={name} class={className} aria-hidden={!title} role={title ? "img" : undefined}>
     {#if title}<title>{title}</title>{/if}
     <polyline points="9 5 16 12 9 19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  </svg>
+{:else if name in STROKES}
+  <svg viewBox="0 0 24 24" data-icon={name} class={className} aria-hidden={!title} role={title ? "img" : undefined}>
+    {#if title}<title>{title}</title>{/if}
+    <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      {@html STROKES[name as keyof typeof STROKES]}
+    </g>
   </svg>
 {/if}

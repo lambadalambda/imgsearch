@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import type { Pin as PinType } from "../lib/types";
+  import { justifyRows } from "../lib/justify";
+  import { thumbSize } from "../lib/stores";
   import Pin from "./Pin.svelte";
 
   interface Props {
@@ -21,123 +22,51 @@
     onLoadMore,
   }: Props = $props();
 
-  const ROW_HEIGHT_PX = 8;
-  const ROW_GAP_PX = 16;
+  const PHONE_WIDTH = 600;
+  const PHONE_ROW_HEIGHT = 120;
+  const SKELETON_ASPECTS = [1.5, 0.7, 1, 1.4, 0.75, 1.8, 1, 1.3, 0.7, 1.5, 1, 0.8, 1.6, 1.2, 0.7, 1.4, 1, 1.5];
 
-  let spans = $state<Record<string, number>>({});
-  let resizeObserver: ResizeObserver | undefined;
-  const observedTargets = new Map<HTMLElement, string>();
-
-  function spanForHeight(height: number): number {
-    return Math.max(1, Math.ceil((height + ROW_GAP_PX) / (ROW_HEIGHT_PX + ROW_GAP_PX)));
-  }
-
-  function updateSpan(key: string, target: HTMLElement): void {
-    const next = spanForHeight(target.getBoundingClientRect().height);
-    if (spans[key] === next) return;
-    spans = { ...spans, [key]: next };
-  }
-
-  function measureCell(node: HTMLElement, key: string) {
-    let currentKey = key;
-    let target: HTMLElement | undefined;
-    let frame = 0;
-    let destroyed = false;
-
-    function attach() {
-      frame = 0;
-      if (destroyed) return;
-      const nextTarget = (node.querySelector("[data-pin]") as HTMLElement | null) ?? node;
-      if (target && target !== nextTarget) {
-        resizeObserver?.unobserve(target);
-        observedTargets.delete(target);
-      }
-      target = nextTarget;
-      observedTargets.set(target, currentKey);
-      resizeObserver?.observe(target);
-      updateSpan(currentKey, target);
-    }
-
-    function scheduleAttach() {
-      if (frame) cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(attach);
-    }
-
-    scheduleAttach();
-
-    return {
-      update(nextKey: string) {
-        currentKey = nextKey;
-        if (target) observedTargets.set(target, currentKey);
-        scheduleAttach();
-      },
-      destroy() {
-        destroyed = true;
-        if (frame) cancelAnimationFrame(frame);
-        if (target) {
-          resizeObserver?.unobserve(target);
-          observedTargets.delete(target);
-        }
-      },
-    };
-  }
-
-  onMount(() => {
-    resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const target = entry.target as HTMLElement;
-        const key = observedTargets.get(target);
-        if (key) updateSpan(key, target);
-      }
-    });
-    for (const [target, key] of observedTargets) {
-      resizeObserver.observe(target);
-      updateSpan(key, target);
-    }
-    return () => resizeObserver?.disconnect();
-  });
-
-  const gridClass = "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-4 items-start";
-  const masonryClass = `${gridClass} [grid-auto-rows:8px]`;
+  let width = $state(0);
+  const phone = $derived(width > 0 && width < PHONE_WIDTH);
+  const gap = $derived(phone ? 2 : 4);
+  const rowHeight = $derived(phone ? PHONE_ROW_HEIGHT : $thumbSize);
+  const aspect = (pin: PinType) => (pin.width && pin.height ? pin.width / pin.height : 4 / 3);
+  const sizes = $derived(justifyRows(pins.map(aspect), width, rowHeight, gap));
+  const skeletonSizes = $derived(justifyRows(SKELETON_ASPECTS, width, rowHeight, gap));
 </script>
 
-<section data-results class="px-5 sm:px-9 pb-16 pt-2" aria-label="Results">
-  {#if loading && pins.length === 0}
-    <div class={gridClass}>
-      {#each Array.from({ length: 12 }) as _, index (index)}
-        <div
-          class="skeleton border border-line rounded-card shadow-card"
-          style:height={`${180 + ((index * 47) % 220)}px`}
-        ></div>
-      {/each}
-    </div>
-  {:else if pins.length === 0}
-    <p data-results-empty class="my-6 text-muted text-[14.5px]">{emptyMessage}</p>
-  {:else}
-    <div data-results-grid class={`${masonryClass} scroll-mt-24`}>
-      {#each pins as pin (pin.key)}
-        <div
-          class="min-w-0"
-          use:measureCell={pin.key}
-          style:grid-row-end={`span ${spans[pin.key] ?? 1}`}
-        >
-          <Pin {pin} />
-        </div>
-      {/each}
-    </div>
-
-    {#if canLoadMore || loadingMore}
-      <div class="flex justify-center mt-2">
-        <button
-          type="button"
-          data-load-more
-          class="px-[22px] py-[10px] bg-surface border border-line-2 rounded-full text-ink-2 text-[13.5px] font-semibold leading-none cursor-pointer transition-[background-color,border-color,transform] duration-150 ease-soft hover:not-disabled:bg-surface-2 hover:not-disabled:border-ink hover:not-disabled:-translate-y-px disabled:opacity-60 disabled:cursor-default"
-          disabled={loadingMore}
-          onclick={() => onLoadMore?.()}
-        >
-          {loadingMore ? "Loading…" : "Load more"}
-        </button>
+<section data-results class="px-0.5 sm:px-4 pb-16 pt-1" aria-label="Results">
+  <div bind:clientWidth={width}>
+    {#if loading && pins.length === 0}
+      <div class="flex flex-wrap" style:gap={`${gap}px`}>
+        {#each skeletonSizes as size, index (index)}
+          <div class="skeleton rounded" style:width={`${size.width}px`} style:height={`${size.height}px`}></div>
+        {/each}
       </div>
+    {:else if pins.length === 0}
+      <p data-results-empty class="my-6 px-4 sm:px-0 text-muted text-[14.5px]">{emptyMessage}</p>
+    {:else}
+      <div data-results-grid class="flex flex-wrap scroll-mt-24" style:gap={`${gap}px`}>
+        {#each pins as pin, index (pin.key)}
+          {#if sizes[index]}
+            <Pin {pin} width={sizes[index].width} height={sizes[index].height} />
+          {/if}
+        {/each}
+      </div>
+
+      {#if canLoadMore || loadingMore}
+        <div class="flex justify-center mt-4">
+          <button
+            type="button"
+            data-load-more
+            class="px-[22px] min-h-11 bg-surface border border-line-2 rounded-full text-ink-2 text-[13.5px] font-semibold leading-none cursor-pointer hover:not-disabled:border-ink disabled:opacity-60 disabled:cursor-default"
+            disabled={loadingMore}
+            onclick={() => onLoadMore?.()}
+          >
+            {loadingMore ? "Loading…" : "Load more"}
+          </button>
+        </div>
+      {/if}
     {/if}
-  {/if}
+  </div>
 </section>

@@ -6,7 +6,7 @@
   import StatisticsPane from "./components/StatisticsPane.svelte";
   import SettingsPane from "./components/SettingsPane.svelte";
   import DuplicatesPane from "./components/DuplicatesPane.svelte";
-  import Masonry from "./components/Masonry.svelte";
+  import ResultGrid from "./components/ResultGrid.svelte";
   import Lightbox from "./components/Lightbox.svelte";
   import Upload from "./components/Upload.svelte";
   import CollectionsPane from "./components/CollectionsPane.svelte";
@@ -25,6 +25,8 @@
     pins,
     resultsMeta,
     includeNSFW,
+    thumbSize,
+    THUMB_SIZE,
     libraryMedia,
     librarySort,
     stats,
@@ -452,6 +454,10 @@
             <span>Match scores are relative, not probabilities.</span>
           {/if}
         {/if}
+        <label class="hidden sm:flex items-center gap-2 ml-auto">
+          Size
+          <input type="range" data-thumb-size min={THUMB_SIZE.min} max={THUMB_SIZE.max} step="10" bind:value={$thumbSize} aria-label="Thumbnail size" class="w-24 accent-ink" />
+        </label>
       </div>
 
       {#if $mode.mode === "collection" && collectionCurrent && !$resultsMeta.loading && !$resultsMeta.error && $pins.length === 0}
@@ -469,7 +475,7 @@
         {#if $mode.mode === "collection" && collectionCurrent && !$resultsMeta.loading && !$resultsMeta.error && collectionCopy.action === "show"}
           <p class="px-5 sm:px-9 my-2 text-sm text-muted">{collectionCopy.message} Enable the global NSFW setting to show them.</p>
         {/if}
-        <Masonry
+        <ResultGrid
           pins={resultsCurrent ? $pins : []}
           loading={!resultsCurrent || $resultsMeta.loading}
           {emptyMessage}

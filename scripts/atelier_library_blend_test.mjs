@@ -46,13 +46,13 @@ try {
   assert.equal(requests.length, 0);
   assert.equal(originals.length, 0);
   await page.getByLabel('Steering text').fill('warm light');
-  await page.getByRole('slider').fill('0.75');
+  await page.getByRole('slider', { name: 'Images / Text balance' }).fill('0.75');
   await apply();
   assert.match(requests[0], /name="image_id"\r\n\r\n\d+/);
   assert.doesNotMatch(requests[0], /name="file"/);
   // Edit the draft while results remain tied to the last submission.
   await page.getByLabel('Steering text').fill('unsent changes');
-  await page.getByRole('slider').fill('0.25');
+  await page.getByRole('slider', { name: 'Images / Text balance' }).fill('0.25');
   const resultCards = page.locator('[data-pin-action="blend"]');
   await resultCards.nth(1).click();
   assert.equal(await preview().count(), 2);
@@ -63,7 +63,7 @@ try {
   await page.getByRole('button', { name: 'Browse Library to add more' }).click();
   await page.locator('[data-pin-action="blend"]').nth(2).click();
   assert.equal(await page.getByLabel('Steering text').inputValue(), 'unsent changes');
-  assert.equal(await page.getByRole('slider').inputValue(), '0.25');
+  assert.equal(await page.getByRole('slider', { name: 'Images / Text balance' }).inputValue(), '0.25');
   assert.equal(requests.length, 1);
   // Mixed request and removal.
   await page.locator('input[type=file][accept="image/*"]').setInputFiles({ name: 'extra.png', mimeType: 'image/png', buffer: Buffer.from('ref') });
@@ -75,7 +75,7 @@ try {
   assert.match(requests[1], /unsent changes/);
   assert.match(requests[1], /0.25/);
   // Lightbox action also edits only the draft.
-  await page.getByRole('button', { name: 'Open image', exact: true }).nth(3).click();
+  await page.locator('[data-pin-media-type="image"] [data-pin-media]').nth(3).click();
   await page.locator('[data-lightbox-more]').click();
   await page.locator('[data-lightbox]').getByRole('button', { name: 'Add to Blend', exact: true }).click();
   await page.locator('[data-lightbox]').waitFor({ state: 'detached' });
@@ -120,7 +120,7 @@ try {
     await page.waitForURL(url => !url.search);
     assert.equal(await page.getByRole('searchbox').inputValue(), 'unsent search text');
     assert.equal(await page.getByLabel('Steering text').inputValue(), 'unsent changes');
-    assert.equal(await page.getByRole('slider').inputValue(), '0.25');
+    assert.equal(await page.getByRole('slider', { name: 'Images / Text balance' }).inputValue(), '0.25');
     assert.equal(await preview().count(), 8);
     await page.getByRole('button', { name: 'Remove reference 8', exact: true }).click();
   }

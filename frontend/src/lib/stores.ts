@@ -245,6 +245,13 @@ export const libraryMedia = persistedStore<LibraryMedia>("libraryMedia", "all", 
   raw === "all" || raw === "images" || raw === "videos" ? raw : undefined,
 );
 
+/** Target row height of the result grid in pixels. */
+export const THUMB_SIZE = { min: 110, max: 320, fallback: 210 } as const;
+export const thumbSize = persistedStore<number>("thumbSize", THUMB_SIZE.fallback, (raw) => {
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= THUMB_SIZE.min && value <= THUMB_SIZE.max ? value : undefined;
+});
+
 export const lightboxPin = writable<Pin | null>(null);
 
 export interface StatsSnapshot extends StatsResponse {

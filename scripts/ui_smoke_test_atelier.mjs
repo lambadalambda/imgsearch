@@ -53,6 +53,14 @@ const contentTypes = new Map([
   [".jpeg", "image/jpeg"],
 ]);
 
+// Narrow tiles keep Similar, Save and Feed in the More menu.
+async function clickPinAction(pin, name) {
+  const action = pin.locator(`[data-pin-action="${name}"]`);
+  await pin.hover();
+  if (!(await action.isVisible())) await pin.locator('[data-pin-action="more"]').click();
+  await action.click();
+}
+
 function jsonResponse(res, status, payload) {
   res.writeHead(status, { "Content-Type": "application/json" });
   res.end(JSON.stringify(payload));
@@ -947,13 +955,14 @@ async function smokeChecks(browser) {
   if (pinCount < 12) {
     throw new Error(`expected initial 48-page library to render at least 12 pins, got ${pinCount}`);
   }
-  const firstPinText = (await page.locator("[data-pin]").first().textContent() || "").trim();
+  // Tiles show the image only; the title is the image's accessible name and tooltip.
+  const firstPinText = (await page.locator("[data-pin] [data-pin-media]").first().getAttribute("title") || "").trim();
   if (!firstPinText.includes("card title")) {
     throw new Error(`expected explicit annotation title on first pin, got ${JSON.stringify(firstPinText)}`);
   }
-  const firstPinSummary = (await page.locator("[data-pin-summary]").first().textContent() || "").trim();
-  if (!firstPinSummary.includes("overview summary")) {
-    throw new Error(`expected annotation summary on a card, got ${JSON.stringify(firstPinSummary)}`);
+  const visibleCardText = (await page.locator("[data-pin] [data-pin-media]").first().innerText()).trim();
+  if (/card title|overview summary/.test(visibleCardText)) {
+    throw new Error(`expected image-only tiles without card text, got ${JSON.stringify(visibleCardText)}`);
   }
   const headline = (await page.locator("h1").first().textContent() || "").trim();
   if (headline !== "Library") {
@@ -1442,10 +1451,10 @@ async function smokeChecks(browser) {
   //     /api/search/similar-videos fetch with the seed video_id, and
   //     responds to keyboard navigation + Escape close.
   const releaseFeedMedia = await holdFeedMedia(page);
-  const feedTrigger = page.locator('[data-pin-action="feed"]').first();
-  await feedTrigger.waitFor({ state: "visible", timeout: 5000 });
+  const feedPin = page.locator('[data-pin]:has([data-pin-action="feed"])').first();
+  await feedPin.waitFor({ state: "visible", timeout: 5000 });
   const baselineSimilarVideos = similarVideoRequests.length;
-  await feedTrigger.click();
+  await clickPinAction(feedPin, "feed");
   await page.locator("[data-feed-overlay]").waitFor({ state: "visible", timeout: 5000 });
 
   await page.waitForFunction(
@@ -1723,7 +1732,7 @@ async function smokeChecks(browser) {
     throw new Error(`expected test page to be scrolled before Similar, got ${scrollBeforeSimilar}`);
   }
   await similarSeedPin.hover();
-  await similarSeedPin.locator('[data-pin-action="similar"]').click();
+  await clickPinAction(similarSeedPin, "similar");
   await page.waitForFunction(() => /\?similar=/.test(window.location.search), {}, { timeout: 5000 });
   await page.locator("[data-pin-anchor]").waitFor({ state: "visible", timeout: 5000 });
   await page.waitForFunction(
@@ -2144,7 +2153,7 @@ async function smokeChecks(browser) {
   await page.locator("[data-lightbox]").waitFor({ state: "hidden", timeout: 5000 });
   await page.reload({ waitUntil: "networkidle" });
   await page.locator('[data-pin][data-pin-key="image:1006"]').waitFor({ state: "attached", timeout: 5000 });
-  const reloadedTitle = (await page.locator('[data-pin][data-pin-key="image:1006"] h3').textContent() || "").trim();
+  const reloadedTitle = (await page.locator('[data-pin][data-pin-key="image:1006"] [data-pin-media]').getAttribute("title") || "").trim();
   if (reloadedTitle !== "Handpicked title") {
     throw new Error(`expected the edited title after reload, got ${JSON.stringify(reloadedTitle)}`);
   }
@@ -2170,7 +2179,7 @@ async function smokeChecks(browser) {
   );
   annotationPhase = "done";
   await page.waitForFunction(
-    () => (document.querySelector('[data-pin][data-pin-key="image:1007"] h3')?.textContent || "").trim() === "Freshly annotated cat",
+    () => (document.querySelector('[data-pin][data-pin-key="image:1007"] [data-pin-media]')?.getAttribute("title") || "").trim() === "Freshly annotated cat",
     {},
     { timeout: 10000 },
   );
@@ -2882,7 +2891,7 @@ async function collectionChecks(browser) {
   const id = collections[0].id;
   const openPicker = async (key) => {
     const pin = page.locator(`[data-pin-key="${key}"]`);
-    await pin.locator('[data-pin-action="save"]').click();
+    await clickPinAction(pin, "save");
     await page.locator("[data-collection-picker]").waitFor();
   };
   await page.goto(`${baseURL}/?q=cat`, { waitUntil: "networkidle" });
@@ -2935,7 +2944,7 @@ async function collectionChecks(browser) {
 
   // Advanced Feed current item (not the original seed), isolated keys and playback.
   await page.goto(`${baseURL}/?q=cat`, { waitUntil: "networkidle" });
-  await page.locator('[data-pin-key="video:200"] [data-pin-action="feed"]').click();
+  await clickPinAction(page.locator('[data-pin-key="video:200"]'), "feed");
   await page.locator("[data-feed-next]:not([disabled])").click();
   await page.waitForFunction(() => document.querySelector("[data-feed-overlay]")?.getAttribute("data-feed-current-index") === "1");
   const currentSrc = await page.locator('[data-feed-slot="current"] video').getAttribute("src");
@@ -3109,7 +3118,7 @@ async function collectionChecks(browser) {
   });
   try {
     await page.goto(`${baseURL}/?q=cat`, { waitUntil: "networkidle" });
-    await page.locator('[data-pin-key="video:200"] [data-pin-action="feed"]').click();
+    await clickPinAction(page.locator('[data-pin-key="video:200"]'), "feed");
     await page.locator("[data-feed-next]:not([disabled])").click();
     await page.waitForFunction(() => document.querySelector("[data-feed-overlay]")?.getAttribute("data-feed-current-index") === "1");
     await refillRequest;
@@ -3171,7 +3180,7 @@ async function collectionChecks(browser) {
       ? { status: 503, json: { error: "similar videos unavailable" } }
       : { json: { results: [], total: 0 } }));
     await page.goto(`${baseURL}/?q=cat`, { waitUntil: "networkidle" });
-    await page.locator('[data-pin-key="video:200"] [data-pin-action="feed"]').click();
+    await clickPinAction(page.locator('[data-pin-key="video:200"]'), "feed");
     if (!failed) {
       assert(await page.locator("[data-feed-end]").count() === 0, "empty candidates must not cover the seed");
       await page.locator("[data-feed-next]:not([disabled])").click();

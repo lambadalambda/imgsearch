@@ -75,11 +75,11 @@ try {
   assert.equal(await preview().count(), 1);
   assert.equal(await role(1).inputValue(), 'use');
   await page.getByLabel('Steering text').fill('unsent forest');
-  await page.getByRole('slider').fill('0.75');
+  await page.getByRole('slider', { name: 'Images / Text balance' }).fill('0.75');
   await avoid().nth(1).click();
   assert.equal(requests.length, 2);
   assert.equal(await page.getByLabel('Steering text').inputValue(), 'unsent forest');
-  assert.equal(await page.getByRole('slider').inputValue(), '0.75');
+  assert.equal(await page.getByRole('slider', { name: 'Images / Text balance' }).inputValue(), '0.75');
   // Upload roles use negative_file, not file.
   await page.locator('input[type=file][accept="image/*"]').setInputFiles({ name: 'avoid.png', mimeType: 'image/png', buffer: Buffer.from('ref') });
   await role(3).selectOption('avoid');
@@ -90,7 +90,7 @@ try {
   assert.doesNotMatch(requests.at(-1), /name="file";/);
   assert.deepEqual(originals, []);
   // Lightbox Avoid edits only the draft.
-  await page.getByRole('button', { name: 'Open image', exact: true }).nth(2).click();
+  await page.locator('[data-pin-media-type="image"] [data-pin-media]').nth(2).click();
   await page.locator('[data-lightbox-more]').click();
   await page.locator('[data-lightbox]').getByRole('button', { name: 'Avoid in Blend', exact: true }).click();
   await page.locator('[data-lightbox]').waitFor({ state: 'detached' });
@@ -148,13 +148,13 @@ try {
   await Promise.all([page.waitForRequest('**/api/search/by-image?*'), page.getByRole('button', { name: 'Apply Blend', exact: true }).click()]);
   await page.getByLabel('Steering text').fill('latest search');
   await apply();
-  await page.getByRole('heading', { name: 'Latest result', exact: true }).waitFor();
+  await page.locator('[data-pin-media][title="Latest result"]').waitFor();
   await page.getByLabel('Steering text').fill('unsent latest');
   releaseSlow();
   await slowFinished;
   await settle();
-  assert.equal(await page.getByRole('heading', { name: 'Latest result', exact: true }).count(), 1);
-  assert.equal(await page.getByRole('heading', { name: 'Old result', exact: true }).count(), 0);
+  assert.equal(await page.locator('[data-pin-media][title="Latest result"]').count(), 1);
+  assert.equal(await page.locator('[data-pin-media][title="Old result"]').count(), 0);
   assert.equal(await page.getByLabel('Steering text').inputValue(), 'unsent latest');
   assert.equal(await preview().count(), 2);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);

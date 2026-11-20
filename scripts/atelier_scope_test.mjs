@@ -201,7 +201,13 @@ export async function replacementScopeChecks(browser, baseURL) {
           .getByRole("button", { name: "Browse tag cat", exact: true })
           .click();
       else if (mode === "similar")
-        await unsafe.locator('[data-pin-action="similar"]').click();
+{
+        // Narrow tiles keep Similar in the More menu.
+        const similar = unsafe.locator('[data-pin-action="similar"]');
+        await unsafe.hover();
+        if (!(await similar.isVisible())) await unsafe.locator('[data-pin-action="more"]').click();
+        await similar.click();
+      }
       else if (mode === "byimage") {
         await page
           .locator('input[type="file"][accept="image/*"]')

@@ -57,7 +57,8 @@ export async function resultStateChecks(browser, baseURL) {
       } else {
         await page.locator('input[type="file"][accept="image/*"]').setInputFiles({ name: "query.png", mimeType: "image/png", buffer: Buffer.from([1, 2, 3]) });
         await page.locator('[data-pin-key="image:9000"]').waitFor();
-        await page.locator('[data-pin-key="image:9000"]').getByRole("button", { name: "Browse tag portrait — replaces current query", exact: true }).click();
+        await page.locator('[data-pin-key="image:9000"] [data-pin-media]').click();
+        await page.locator("[data-lightbox-tag]", { hasText: "portrait" }).first().click();
         await page.locator('[data-pin-key="image:9001"]').waitFor();
         await page.goBack();
         await page.locator('[data-pin-key="image:9000"]').waitFor();
