@@ -775,6 +775,10 @@ const server = createServer(async (req, res) => {
       });
       return;
     }
+    if (url.pathname === "/api/tokens" && req.method === "GET") {
+      jsonResponse(res, 200, { tokens: [], auth_required: false, env_key: false });
+      return;
+    }
     if (url.pathname === "/api/settings" && req.method === "GET") {
       jsonResponse(res, 200, settingsState);
       return;
@@ -889,14 +893,21 @@ try {
     await safetyChecks(browser, baseURL);
     const { detailsPanelChecks } = await import("./atelier_details_panel_test.mjs");
     await detailsPanelChecks(browser, baseURL);
+    const { apiAccessChecks } = await import("./atelier_api_access_test.mjs");
+    await apiAccessChecks(browser, baseURL);
   } else if (process.env.ATELIER_RESULTS_ONLY) {
     const { resultStateChecks } = await import("./atelier_result_state_test.mjs");
     await resultStateChecks(browser, baseURL);
   } else if (process.env.ATELIER_SETTINGS_ONLY) {
     await settingsDraftChecks(browser, baseURL, settingsState);
+  } else if (process.env.ATELIER_API_ACCESS_ONLY) {
+    const { apiAccessChecks } = await import("./atelier_api_access_test.mjs");
+    await apiAccessChecks(browser, baseURL);
   } else if (process.env.ATELIER_PANEL_ONLY) {
     const { detailsPanelChecks } = await import("./atelier_details_panel_test.mjs");
     await detailsPanelChecks(browser, baseURL);
+    const { apiAccessChecks } = await import("./atelier_api_access_test.mjs");
+    await apiAccessChecks(browser, baseURL);
   } else if (process.env.ATELIER_LIGHTBOX_ONLY) {
     await lightboxChecks(browser, baseURL, sampleImages);
   } else {
@@ -915,6 +926,8 @@ try {
     await safetyChecks(browser, baseURL);
     const { detailsPanelChecks } = await import("./atelier_details_panel_test.mjs");
     await detailsPanelChecks(browser, baseURL);
+    const { apiAccessChecks } = await import("./atelier_api_access_test.mjs");
+    await apiAccessChecks(browser, baseURL);
   }
 } finally {
   if (browser) await browser.close();

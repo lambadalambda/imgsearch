@@ -382,3 +382,26 @@ export interface DuplicateConsolidationPreview {
   conflicts: string[];
   preview_token: string;
 }
+
+/** An API token as listed in Settings. The token itself is never listed. */
+export interface ApiToken {
+  id: number;
+  name: string;
+  /** The end of the token, to tell tokens apart. */
+  hint: string;
+  created_at: string;
+  last_used_at?: string;
+}
+
+export interface ApiTokenList {
+  tokens: ApiToken[];
+  /** False while the API is open: no key and no tokens. */
+  auth_required: boolean;
+  /** True when an API key was set at startup. */
+  env_key: boolean;
+}
+
+/** The create response is the only place that has the full token. */
+export interface ApiTokenCreated extends ApiToken {
+  token: string;
+}

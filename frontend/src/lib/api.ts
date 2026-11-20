@@ -1,5 +1,5 @@
 import { validateBlend } from "./blendValidation";
-import type { Collection, CollectionSummary, CollectionItemsPage, ImagesPage, ModelListResult, ProbeResult, ReannotateAllResponse, SearchResponse, SettingsResponse, SettingsUpdateRequest, StatsResponse, TagCloudResponse, UploadBatchResponse, VideosPage, ImageRecord, VideoRecord, DuplicatesResponse, DuplicateConsolidationRequest, DuplicateConsolidationPreview, MediaStatusResponse } from "./types";
+import type { ApiTokenCreated, ApiTokenList, Collection, CollectionSummary, CollectionItemsPage, ImagesPage, ModelListResult, ProbeResult, ReannotateAllResponse, SearchResponse, SettingsResponse, SettingsUpdateRequest, StatsResponse, TagCloudResponse, UploadBatchResponse, VideosPage, ImageRecord, VideoRecord, DuplicatesResponse, DuplicateConsolidationRequest, DuplicateConsolidationPreview, MediaStatusResponse } from "./types";
 
 class ApiError extends Error {
   constructor(
@@ -423,6 +423,18 @@ export async function listAnnotationModels(body: SettingsUpdateRequest): Promise
   } catch (err) {
     return { models: [], error: err instanceof Error ? err.message : String(err) };
   }
+}
+
+export function listApiTokens(): Promise<ApiTokenList> {
+  return getJSON<ApiTokenList>("/api/tokens");
+}
+
+export function createApiToken(name: string): Promise<ApiTokenCreated> {
+  return getJSON<ApiTokenCreated>("/api/tokens", jsonInit("POST", { name }));
+}
+
+export function deleteApiToken(id: number): Promise<void> {
+  return getJSON<void>(`/api/tokens/${id}`, { method: "DELETE" });
 }
 
 export type ReannotateMedia = "all" | "images" | "videos";

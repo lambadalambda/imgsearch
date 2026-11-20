@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import ApiAccessSection from "./ApiAccessSection.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import {
     getSettings,
@@ -464,6 +465,8 @@
       </div>
     </article>
   {/if}
+
+  <ApiAccessSection />
 </section>
 
 {#if confirmReannotate}
