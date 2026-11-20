@@ -14,3 +14,12 @@ Use the [four prototypes](../../docs/reviews/atelier-redesign/index.html) to cho
 - Collect Use and Avoid references without losing source results or changing the applied query. Apply and Discard have distinct, visible effects.
 - Show which query and filters are active. Back restores the source scope without losing the draft.
 - Check keyboard, desktop, and phone flows without removing current media or search actions.
+
+## Chosen design
+
+The [combined mockup](../../docs/mockups/image-first/combined.html) was chosen on 2026-11-20: Sheet's grid and docked panel, Refine's More/Less references, and similar items in the panel. Work packages:
+
+- [Image-only justified grid](image-first-justified-grid.md)
+- [One top bar and icon rail](image-first-compact-shell.md)
+- [Docked details panel with similar items](image-first-details-panel.md)
+- [References in the search field](image-first-inline-references.md)
