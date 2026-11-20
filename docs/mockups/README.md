@@ -5,6 +5,8 @@
 `image-first/` has three clickable mockups with different interaction models:
 Sheet (dense grid and docked details), Refine (More/Less like this in a compact
 query bar) and Trail (the viewer shows similar items and keeps your path).
+`combined.html` joins the three: Sheet layout, Refine references, similar items
+in the panel.
 Open `image-first/index.html`. They work offline. The sample media is
 AI-generated; search and similarity are faked in `image-first/lib.js`.
 
