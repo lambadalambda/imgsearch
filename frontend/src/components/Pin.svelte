@@ -184,8 +184,9 @@
     />
     {#if referenceRole}
       <span class="absolute inset-0 rounded border-4 pointer-events-none {referenceRole === 'avoid' ? 'border-bad' : 'border-moss'}"></span>
-    {:else if $lightboxPin?.key === pin.key}
-      <span class="absolute inset-0 rounded border-[3px] border-ink pointer-events-none"></span>
+    {/if}
+    {#if $lightboxPin?.key === pin.key}
+      <span class="absolute {referenceRole ? 'inset-1' : 'inset-0'} rounded border-[3px] border-ink pointer-events-none"></span>
     {:else if pin.isAnchor}
       <span class="absolute inset-0 rounded border-[3px] border-accent pointer-events-none"></span>
     {/if}
@@ -236,7 +237,14 @@
       </summary>
       <div class="absolute {menuFromLeft ? 'left-0' : 'right-0'} {menuBelow ? 'top-[calc(100%+6px)]' : 'bottom-[calc(100%+6px)]'} min-w-[168px] bg-surface border border-line-2 rounded-[12px] p-1.5 grid gap-px shadow-elev" role="menu">
         {#each menuActions as item (item.id)}
-          <button type="button" role="menuitem" data-pin-action={item.id} class={menuItem} onclick={() => { closeMenu(); item.run(); }}>{item.pressed ? "✓ " : ""}{item.label}</button>
+          <button
+            type="button"
+            role={item.pressed === undefined ? "menuitem" : "menuitemcheckbox"}
+            aria-checked={item.pressed}
+            data-pin-action={item.id}
+            class={menuItem}
+            onclick={() => { closeMenu(); item.run(); }}
+          >{item.pressed ? "✓ " : ""}{item.label}</button>
         {/each}
         <button type="button" role="menuitem" data-pin-menu="nsfw" class={menuItem} onclick={flagNSFW} disabled={$actionPending}>
           {nsfwFlagged ? "Unflag NSFW" : "Flag NSFW"}

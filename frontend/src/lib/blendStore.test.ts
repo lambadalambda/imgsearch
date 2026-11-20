@@ -104,3 +104,13 @@ it.each(["stored", "uploaded"])("does not use a %s Avoid reference as the submit
   submitBlend([reference, { imageId: 1, name: "Use image", previewUrl: "/use.jpg" }], "forest");
   expect(get(queryImage)?.previewUrl).toBe("/use.jpg");
 });
+
+it("shows the applied references again when history returns to a Blend with an empty field", () => {
+  submitBlend([{ imageId: 1, name: "Use", previewUrl: "/use.jpg" }], "sky", 0.25);
+  setLibrary();
+  discardBlendDraft();
+  expect(get(blendDraft).references).toEqual([]);
+  mode.set({ mode: "byimage" });
+  expect(get(blendDraft)).toMatchObject({ text: "sky", textWeight: 0.25 });
+  expect(get(blendDraft).references).toMatchObject([{ imageId: 1 }]);
+});

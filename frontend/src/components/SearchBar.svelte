@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { mode, queryImage, setLibrary, setQuery, submitBlend, blendDraft, blendChanges, type BlendRole } from "../lib/stores";
   import Icon from "./Icon.svelte";
 
@@ -17,26 +18,31 @@
   // "Update results" shows when submitting would change what the results show.
   const needsUpdate = $derived(hasReferences && (!applied || $blendChanges.count > 0));
 
+  // Follows the reference list only, so typing does not recreate file previews.
+  const references = $derived($blendDraft.references);
   let previews = $state<string[]>([]);
   $effect(() => {
-    const urls = $blendDraft.references.map((ref) => (ref.file ? URL.createObjectURL(ref.file) : ref.previewUrl ?? ""));
+    const urls = references.map((ref) => (ref.file ? URL.createObjectURL(ref.file) : ref.previewUrl ?? ""));
     previews = urls;
     return () => urls.forEach((url) => { if (url.startsWith("blob:")) URL.revokeObjectURL(url); });
   });
 
-  function applyBlend() {
+  function applyBlend(): boolean {
     try {
       submitBlend($blendDraft.references, $blendDraft.text, $blendDraft.textWeight);
+      return true;
     } catch (cause) {
       $blendDraft.error = cause instanceof Error ? cause.message : String(cause);
+      return false;
     }
   }
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
-    openIndex = null;
+    openKey = undefined;
     if (hasReferences) {
-      applyBlend();
+      // Keep the keyboard open when the user must add text or a reference.
+      if (!applyBlend()) return;
     } else {
       const next = $blendDraft.text.trim();
       $blendDraft.error = "";
@@ -60,12 +66,16 @@
     if (next.reduce((sum, ref) => sum + (ref.file?.size ?? 0), 0) > MAX_UPLOAD_BYTES) {
       $blendDraft.error = "Reference images must total 64 MiB or less."; return;
     }
-    // One image into an empty field is "search by this image": run it at once.
-    // While a Blend is applied, a new image is a draft edit like any other.
+    // One image into a field with no references is "search by this image": it
+    // replaces the text query and runs at once. While a Blend is applied, a new
+    // image is a draft edit like any other.
     const searchNow = !hasReferences && !applied && next.length === 1;
     $blendDraft.references = next;
     $blendDraft.error = "";
-    if (searchNow) applyBlend();
+    if (searchNow) {
+      $blendDraft.text = "";
+      applyBlend();
+    }
   }
 
   function imageFilesFrom(transfer: DataTransfer | null): File[] {
@@ -106,45 +116,58 @@
     clear();
   }
 
-  // One reference's details: a larger preview, its role and Remove.
-  let openIndex = $state<number | null>(null);
+  // One reference's details: a larger preview, its role and Remove. The open
+  // reference is tracked by identity, so it stays correct when others change.
+  const keyOf = (ref: { imageId?: number; file?: File | Blob }) => ref.imageId ?? ref.file;
+  let openKey = $state.raw<number | File | Blob | undefined>(undefined);
   let popoverLeft = $state(0);
-  const openReference = $derived(openIndex === null ? undefined : $blendDraft.references[openIndex]);
+  let popoverEl: HTMLElement | undefined = $state();
+  const openIndex = $derived(openKey === undefined ? -1 : references.findIndex((ref) => keyOf(ref) === openKey));
+  const openReference = $derived(openIndex < 0 ? undefined : references[openIndex]);
+  const chipAt = (index: number) => formEl?.querySelectorAll<HTMLElement>("[data-blend-chip]")[index];
 
-  function toggleReference(index: number, chip: HTMLElement) {
-    if (openIndex === index) { openIndex = null; return; }
+  async function toggleReference(index: number, chip: HTMLElement) {
+    if (openIndex === index) { openKey = undefined; return; }
     const form = formEl?.getBoundingClientRect();
     const left = chip.getBoundingClientRect().left - (form?.left ?? 0);
     // Keep the popover inside the viewport on phones.
     popoverLeft = Math.max(0, Math.min(left, window.innerWidth - POPOVER_WIDTH_PX - 8 - (form?.left ?? 0)));
-    openIndex = index;
+    openKey = keyOf(references[index]);
+    await tick();
+    // The popover is at the end of the form: bring keyboard focus to it.
+    popoverEl?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
   }
 
   function setRole(index: number, role: BlendRole) {
-    $blendDraft.references = $blendDraft.references.map((ref, i) => (i === index ? { ...ref, role } : ref));
+    $blendDraft.references = references.map((ref, i) => (i === index ? { ...ref, role } : ref));
     $blendDraft.error = "";
   }
 
   function remove(index: number) {
-    $blendDraft.references = $blendDraft.references.filter((_, i) => i !== index);
+    $blendDraft.references = references.filter((_, i) => i !== index);
     $blendDraft.error = "";
-    openIndex = null;
+    openKey = undefined;
     inputEl?.focus();
   }
 
+  function closeWhenFocusLeaves(event: FocusEvent) {
+    const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+    if (next && !next.closest("[data-blend-popover], [data-blend-chip]")) openKey = undefined;
+  }
+
   $effect(() => {
-    if (openIndex === null) return;
-    if (!openReference) { openIndex = null; return; }
+    if (openKey === undefined) return;
+    if (!openReference) { openKey = undefined; return; }
+    const index = openIndex;
     const onPointerDown = (event: PointerEvent) => {
       if (event.target instanceof Element && event.target.closest("[data-blend-popover], [data-blend-chip]")) return;
-      openIndex = null;
+      openKey = undefined;
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.stopPropagation();
-      const chip = formEl?.querySelectorAll<HTMLElement>("[data-blend-chip]")[openIndex ?? 0];
-      openIndex = null;
-      chip?.focus();
+      openKey = undefined;
+      chipAt(index)?.focus();
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKey, true);
@@ -185,6 +208,7 @@
           data-blend-role={avoid ? "avoid" : "use"}
           data-blend-pending={pending ? "true" : undefined}
           aria-label={`Reference ${i + 1}: ${roleLabel(reference.role)}, ${reference.name}${pending ? ", not applied yet" : ""}`}
+          aria-haspopup="dialog"
           aria-expanded={openIndex === i}
           title={`${roleLabel(reference.role)}: ${reference.name}${pending ? " (not applied yet)" : ""}`}
           onclick={(event) => toggleReference(i, event.currentTarget)}
@@ -206,6 +230,7 @@
     autocomplete="off"
     placeholder={hasReferences ? "Add words to steer…" : "Search descriptions…"}
     bind:value={$blendDraft.text}
+    oninput={() => { if ($blendDraft.error) $blendDraft.error = ""; }}
     onkeydown={handleKeydown}
     class="flex-1 min-w-0 h-11 sm:h-full bg-transparent border-0 outline-none text-ink text-base sm:text-sm placeholder:text-muted-2"
   />
@@ -237,6 +262,8 @@
     <span class="hidden lg:inline {hasReferences ? 'lg:hidden' : ''}">Image</span>
   </button>
   {#if hasReferences}
+    <!-- Phones: references and the submit button go to a second row. -->
+    <span class="order-[9998] basis-full h-0 sm:hidden"></span>
     <button
       type="submit"
       data-blend-submit
@@ -250,9 +277,11 @@
     </button>
   {/if}
 
-  {#if openReference && openIndex !== null}
+  {#if openReference}
     {@const index = openIndex}
     <div
+      bind:this={popoverEl}
+      onfocusout={closeWhenFocusLeaves}
       data-blend-popover
       role="dialog"
       aria-label={`Reference ${index + 1}`}

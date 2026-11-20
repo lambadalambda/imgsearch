@@ -137,21 +137,29 @@ const emptyBlendDraft = () => ({
 export const blendDraft = writable(emptyBlendDraft());
 export function resetBlendDraft(): void { blendDraft.set(emptyBlendDraft()); }
 
-// The search field mirrors URL-driven text searches (Back, Forward, links).
-// A draft with references keeps its unsent text.
+const appliedDraft = (applied: QueryImage) => ({
+  references: applied.references.map(ref => ({ ...ref })), text: applied.text, textWeight: applied.textWeight, error: "",
+});
+
+// The search field follows URL-driven navigation (Back, Forward, links): a
+// text search shows its query, and a restored Blend shows its references.
+// A draft with references keeps its unsent edits.
 mode.subscribe((current) => {
   const draft = get(blendDraft);
-  if (draft.references.length || current.mode === "byimage") return;
+  if (draft.references.length) return;
+  if (current.mode === "byimage") {
+    const applied = get(queryImage);
+    if (applied) blendDraft.set(appliedDraft(applied));
+    return;
+  }
   const text = current.mode === "search" ? current.query ?? "" : "";
-  if (text !== draft.text) blendDraft.set({ ...draft, text });
+  if (text !== draft.text || draft.error) blendDraft.set({ ...draft, text, error: "" });
 });
 
 /** Drop unsent edits: back to the applied Blend, or to no references. */
 export function discardBlendDraft(): void {
   const applied = get(mode).mode === "byimage" ? get(queryImage) : null;
-  blendDraft.set(applied
-    ? { references: applied.references.map(ref => ({ ...ref })), text: applied.text, textWeight: applied.textWeight, error: "" }
-    : emptyBlendDraft());
+  blendDraft.set(applied ? appliedDraft(applied) : emptyBlendDraft());
 }
 
 /** What "Update results" would change: per-reference pending flags and the number of edits. */

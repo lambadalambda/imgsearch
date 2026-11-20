@@ -3,7 +3,6 @@
 
   // Unsent edits to the search field's references, shown in the scope line so
   // they never move the results.
-  const hasReferences = $derived($blendDraft.references.length > 0);
   // The balance has an effect only with both a "More like this" image and text.
   const balanceApplies = $derived(
     $blendDraft.text.trim() !== "" && $blendDraft.references.some((ref) => ref.role !== "avoid"),
@@ -14,7 +13,7 @@
 {#if $blendDraft.error}
   <span data-blend-error role="status" class="text-bad">{$blendDraft.error}</span>
 {/if}
-{#if hasReferences && $blendChanges.count > 0}
+{#if $blendChanges.count > 0}
   <span data-blend-pending-note class="font-semibold text-accent">
     {$blendChanges.count} {$blendChanges.count === 1 ? "change" : "changes"} not applied
   </span>

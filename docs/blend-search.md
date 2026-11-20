@@ -6,7 +6,7 @@ Blend search combines Use images, Avoid images and optional text into one query.
 
 References are images in the search field. A "More like this" reference steers toward its content; a "Less like this" reference steers away. The older names Use and Avoid are still the API terms.
 
-Add a reference with the + or − button on a result tile (hover or keyboard focus), with **More like this** / **Less like this** in the details panel, or with a file: select, paste or drop up to eight images on the search field. One file into an empty field starts a search immediately. Phones have no hover, so use the details panel there.
+Add a reference with the + or − button on a result tile (hover or keyboard focus), with **More like this** / **Less like this** in the details panel, or with a file: select, paste or drop up to eight images on the search field. One file into a field with no references starts an image search immediately and replaces the text in the field. Phones have no hover, so use the details panel there.
 
 References show as small thumbnails in the search field. A dashed border means the results do not use that reference yet. Select **Update results** to apply the changes; the scope line shows how many changes are not applied, and **Discard** restores the applied query. Adding references does not run a search and does not move the results.
 
