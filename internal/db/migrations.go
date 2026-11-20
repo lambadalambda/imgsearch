@@ -326,6 +326,25 @@ CREATE INDEX idx_collection_items_image_lookup ON collection_items(image_id) WHE
 CREATE INDEX idx_collection_items_video_lookup ON collection_items(video_id) WHERE video_id IS NOT NULL;
 `,
 	},
+	{
+		// API tokens created in Settings. Only a SHA-256 hash is stored. The
+		// auth secret signs the browser cookie and must survive restarts.
+		version: 17,
+		sql: `
+CREATE TABLE api_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 100),
+  token_hash TEXT NOT NULL UNIQUE,
+  hint TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_used_at TEXT
+);
+CREATE TABLE api_auth (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  cookie_secret TEXT NOT NULL
+);
+`,
+	},
 }
 
 func LatestVersion() int {
