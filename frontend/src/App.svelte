@@ -1,7 +1,6 @@
 <script lang="ts">
   import Rail from "./components/Rail.svelte";
-  import Header from "./components/Header.svelte";
-  import SearchBar from "./components/SearchBar.svelte";
+  import TopBar from "./components/TopBar.svelte";
   import QuickRow from "./components/QuickRow.svelte";
   import StatisticsPane from "./components/StatisticsPane.svelte";
   import SettingsPane from "./components/SettingsPane.svelte";
@@ -18,6 +17,7 @@
   import { get } from "svelte/store";
   import {
     mode,
+    headline,
     collectionEpoch,
     collectionName,
     lightboxPin,
@@ -51,7 +51,7 @@
   } from "./lib/api";
   import { requestErrorMessage } from "./lib/requestError";
   import { refreshStats } from "./lib/stats";
-  import { appendUniquePins, pinFromImage, pinFromSearchResult, pinFromVideo } from "./lib/utils";
+  import { appendUniquePins, formatCount, pinFromImage, pinFromSearchResult, pinFromVideo } from "./lib/utils";
   import { hasSearchChrome, resultsCountLabel } from "./lib/searchPresentation";
   import { collectionPresentation } from "./lib/collectionPresentation";
   import { combineLibraryPins, newLibrarySeed, readLibraryHistory, recentLibraryIDs, recordLibraryPage, loadLibraryPrefix } from "./lib/library";
@@ -361,6 +361,10 @@
     return () => ac.abort();
   });
 
+  const scopeLabel = $derived(
+    { search: "Text search", tag: "Browse tag", byimage: "Image search", similar: "Similar media" }[$mode.mode as string] ?? "",
+  );
+
   function loadMore() {
     if (!canLoadMore || loadingMore || get(resultsMeta).loading) return;
     bumpPage();
@@ -393,14 +397,10 @@
   });
 </script>
 
-<div inert={$collectionPickerTarget !== null} class="grid grid-cols-1 sm:grid-cols-[160px_minmax(0,1fr)] min-h-screen pb-20 sm:pb-0">
+<div inert={$collectionPickerTarget !== null} class="grid grid-cols-1 sm:grid-cols-[56px_minmax(0,1fr)] min-h-screen pb-20 sm:pb-0">
   <Rail />
   <div class="min-w-0 flex flex-col">
-    <Header />
-    {#if hasSearchChrome($mode.mode)}
-      <SearchBar />
-      <QuickRow />
-    {/if}
+    <TopBar />
 
     {#if $mode.mode === "stats"}
       <StatisticsPane />
@@ -411,57 +411,63 @@
     {:else if $mode.mode === "collections"}
       <CollectionsPane />
     {:else}
-      <div
-        data-results-meta
-        role="status"
-        aria-live="polite"
-        class="px-5 sm:px-9 mt-1 sm:mt-3 mb-1 text-[12.5px] text-muted-2 flex flex-wrap gap-2 items-center"
-      >
-        {#if $mode.mode === "byimage" && $queryImage}
-          <span data-query-image class="inline-flex items-center gap-2 pr-1 mr-1 border-r border-line">
-            {#if $queryImage.previewUrl}
-              <img src={$queryImage.previewUrl} alt="" class="w-7 h-7 rounded-[6px] object-cover border border-line" />
-            {/if}
-            <span class="text-ink-2">Blend: {#if $queryImage.text}"{$queryImage.text}" · {/if}Use {$queryImage.files.length + $queryImage.imageIds.length} · Avoid {$queryImage.negativeFiles.length + $queryImage.negativeImageIds.length}</span>
-            <button
-              type="button"
-              data-query-image-clear
-              aria-label="Clear image query"
-              onclick={() => {
-                clearQueryImage();
-                setLibrary();
-              }}
-              class="inline-grid place-items-center w-11 h-11 bg-transparent border-0 text-muted rounded-full cursor-pointer hover:bg-bg-2 hover:text-ink"
-            >
-              ×
-            </button>
-          </span>
-        {/if}
-        {#if !resultsCurrent || $resultsMeta.loading}
-          <span>Loading…</span>
-        {:else if $resultsMeta.error}
-          <span data-request-error class="text-bad">{$resultsMeta.error}</span>
-          <button type="button" class="px-4 min-h-11 border border-line rounded-lg text-ink cursor-pointer" onclick={retryRequest}>Retry</button>
-        {:else}
-          <span>
-            {resultsCountLabel($mode.mode, $pins.length, $resultsMeta.total)}
-            {#if $mode.mode === "collection" && collectionCurrent} · {collectionCopy.count}{/if}
-            {#if $resultsMeta.durationMs && $mode.mode !== "library"}
-              · in {Math.round($resultsMeta.durationMs)} ms
-            {/if}
-          </span>
-          {#if ["search", "similar", "byimage"].includes($mode.mode)}
-            <span>Match scores are relative, not probabilities.</span>
+      <!-- Scope line: what the results are, their count, tag shortcuts and the tile size. -->
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 min-h-9 px-4 sm:px-5 text-[13px] text-muted">
+        {#if hasSearchChrome($mode.mode)}
+          {#if scopeLabel}<p data-search-scope class="m-0">{scopeLabel}</p>{/if}
+          <h1 class="m-0 text-[13px] font-semibold text-ink max-w-[40ch] truncate" title={$headline}>{$headline}</h1>
+          {#if $mode.mode === "library" && $stats}
+            <p data-library-totals class="hidden sm:block m-0">{formatCount($stats.images)} images · {formatCount($stats.videos)} videos</p>
           {/if}
         {/if}
+        <div data-results-meta role="status" aria-live="polite" class="flex flex-wrap gap-x-2 items-center">
+          {#if $mode.mode === "byimage" && $queryImage}
+            <span data-query-image class="inline-flex items-center gap-2">
+              {#if $queryImage.previewUrl}
+                <img src={$queryImage.previewUrl} alt="" class="w-7 h-7 rounded-[6px] object-cover border border-line" />
+              {/if}
+              <span class="text-ink-2">Blend: {#if $queryImage.text}"{$queryImage.text}" · {/if}Use {$queryImage.files.length + $queryImage.imageIds.length} · Avoid {$queryImage.negativeFiles.length + $queryImage.negativeImageIds.length}</span>
+              <button
+                type="button"
+                data-query-image-clear
+                aria-label="Clear image query"
+                onclick={() => {
+                  clearQueryImage();
+                  setLibrary();
+                }}
+                class="inline-grid place-items-center w-9 h-9 text-muted rounded-full cursor-pointer hover:bg-bg-2 hover:text-ink"
+              >
+                ×
+              </button>
+            </span>
+          {/if}
+          {#if !resultsCurrent || $resultsMeta.loading}
+            <span>Loading…</span>
+          {:else if $resultsMeta.error}
+            <span data-request-error class="text-bad">{$resultsMeta.error}</span>
+            <button type="button" class="px-4 min-h-11 border border-line rounded-lg text-ink cursor-pointer" onclick={retryRequest}>Retry</button>
+          {:else}
+            <span>
+              {resultsCountLabel($mode.mode, $pins.length, $resultsMeta.total)}
+              {#if $mode.mode === "collection" && collectionCurrent} · {collectionCopy.count}{/if}
+              {#if $resultsMeta.durationMs && $mode.mode !== "library"}
+                · in {Math.round($resultsMeta.durationMs)} ms
+              {/if}
+            </span>
+            {#if ["search", "similar", "byimage"].includes($mode.mode)}
+              <span>Match scores are relative, not probabilities.</span>
+            {/if}
+          {/if}
+        </div>
+        {#if hasSearchChrome($mode.mode)}<QuickRow />{/if}
         <label class="hidden sm:flex items-center gap-2 ml-auto">
           Size
-          <input type="range" data-thumb-size min={THUMB_SIZE.min} max={THUMB_SIZE.max} step="10" bind:value={$thumbSize} aria-label="Thumbnail size" class="w-24 accent-ink" />
+          <input type="range" data-thumb-size min={THUMB_SIZE.min} max={THUMB_SIZE.max} step="10" bind:value={$thumbSize} aria-label="Thumbnail size" class="w-20 accent-ink" />
         </label>
       </div>
 
       {#if $mode.mode === "collection" && collectionCurrent && !$resultsMeta.loading && !$resultsMeta.error && $pins.length === 0}
-        <section data-results class="px-5 sm:px-9 pb-16 pt-4" aria-label="Results">
+        <section data-results class="px-4 sm:px-5 pb-16 pt-4" aria-label="Results">
           <p data-results-empty class="text-muted mb-3">{emptyMessage}</p>
           {#if collectionCopy.action === "browse"}
             <p class="text-sm text-muted mb-3">Save media from cards, the lightbox, or Feed.</p>
@@ -473,7 +479,7 @@
         </section>
       {:else if !resultsCurrent || !$resultsMeta.error || $pins.length > 0}
         {#if $mode.mode === "collection" && collectionCurrent && !$resultsMeta.loading && !$resultsMeta.error && collectionCopy.action === "show"}
-          <p class="px-5 sm:px-9 my-2 text-sm text-muted">{collectionCopy.message} Enable the global NSFW setting to show them.</p>
+          <p class="px-4 sm:px-5 my-2 text-sm text-muted">{collectionCopy.message} Enable the global NSFW setting to show them.</p>
         {/if}
         <ResultGrid
           pins={resultsCurrent ? $pins : []}

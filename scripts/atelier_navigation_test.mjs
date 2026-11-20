@@ -28,15 +28,16 @@ export async function navigationChecks(browser, baseURL, totalResults = 150) {
     await page.locator("[data-pin]").first().waitFor();
     assert.match(
       await page.locator("[data-library-totals]").innerText(),
-      /Library totals.*images.*videos/,
+      /images.*videos/,
     );
     assert.match(
       await page.locator("[data-results-meta]").innerText(),
       new RegExp(`Visible results: 48.*${totalResults} results`),
     );
+    // Desktop has no Search rail item: the search field is always in the top bar.
+    assert.equal(await page.locator('[data-rail-item="search"]').isVisible(), false);
     for (const name of [
       "library",
-      "search",
       "collections",
       "settings",
       "stats",
@@ -47,7 +48,7 @@ export async function navigationChecks(browser, baseURL, totalResults = 150) {
       assert.notEqual(
         (await button.innerText()).trim(),
         "",
-        `desktop ${name} has persistent text`,
+        `desktop ${name} has a text label (shown as a tooltip)`,
       );
       const rect = await button.boundingBox();
       assert(rect.width >= 44 && rect.height >= 44, `desktop ${name} target`);

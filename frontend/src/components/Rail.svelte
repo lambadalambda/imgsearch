@@ -144,9 +144,20 @@
     },
   ];
 
+  // Desktop order: browsing destinations at the top, maintenance pages at the bottom.
+  // Search is a rail item on phones only; on desktop the search field is always in the top bar.
+  const desktopOrder: Record<RailItem["id"], string> = {
+    library: "sm:order-1",
+    collections: "sm:order-2",
+    feed: "sm:order-3",
+    duplicates: "sm:order-5 sm:mt-auto",
+    stats: "sm:order-6",
+    settings: "sm:order-7",
+    search: "sm:hidden",
+  };
   const railBtnBase =
-    "flex items-center gap-3 min-h-11 min-w-11 px-3 rounded-xl cursor-pointer text-muted hover:bg-surface hover:text-ink text-sm";
-  const activeBtn = "bg-surface text-accent shadow-sm";
+    "rail-btn relative flex items-center gap-3 min-h-11 min-w-11 px-3 sm:px-0 sm:justify-center rounded-xl cursor-pointer text-muted hover:bg-surface hover:text-ink text-sm";
+  const activeBtn = "bg-surface text-accent shadow-sm sm:bg-ink sm:text-white sm:hover:bg-ink sm:hover:text-white";
 </script>
 
 <svelte:window
@@ -165,27 +176,25 @@
   <a
     href="?"
     aria-label="imgsearch home"
-    class="hidden sm:flex items-center min-h-11 px-3 mb-4 text-accent font-bold"
+    class="hidden sm:grid place-items-center w-8 h-8 mb-2 rounded-[9px] bg-accent text-white font-bold no-underline"
     onclick={(event) => {
       event.preventDefault();
       setLibrary();
-    }}>imgsearch</a
+    }}>i</a
   >
-  <div class="grid grid-cols-4 sm:flex sm:flex-col gap-1">
+  <div class="grid grid-cols-4 gap-1 sm:contents">
     {#each items.slice(0, 3) as item (item.id)}
       {@const isActive = item.activeWhen?.($mode) ?? false}
       <button
         type="button"
-        class="{railBtnBase} flex-col sm:flex-row justify-center sm:justify-start gap-1 sm:gap-3 py-1 {isActive
-          ? activeBtn
-          : ''}"
+        class="{railBtnBase} {desktopOrder[item.id]} flex-col sm:flex-row justify-center gap-1 py-1 {isActive ? activeBtn : ''}"
         aria-label={item.label}
         aria-current={isActive ? "page" : undefined}
         data-rail-item={item.id}
         onclick={() => activate(item)}
       >
         <Icon name={item.id} class="w-5 h-5 shrink-0" />
-        <span class="text-xs sm:text-sm">{item.label}</span>
+        <span class="rail-label text-xs">{item.label}</span>
       </button>
     {/each}
     <button
@@ -208,17 +217,16 @@
       {@const isActive = item.activeWhen?.($mode) ?? false}
       <button
         type="button"
-        class="{railBtnBase} {isActive ? activeBtn : ''}"
+        class="{railBtnBase} {desktopOrder[item.id]} {isActive ? activeBtn : ''}"
         aria-disabled={item.id === "feed" && feedLoading}
         aria-busy={item.id === "feed" && feedLoading ? "true" : undefined}
         aria-current={isActive ? "page" : undefined}
         aria-label={item.label}
-        title={item.id === "feed" ? "Feed — random video" : item.label}
         data-rail-item={item.id}
         onclick={() => activate(item)}
       >
         <Icon name={item.id} class="w-5 h-5 shrink-0" />
-        <span>{item.label}</span>
+        <span class="rail-label">{item.id === "feed" ? "Feed — random video" : item.label}</span>
       </button>
     {/each}
   </div>
@@ -259,25 +267,38 @@
     box-shadow: var(--shadow-elev);
   }
   @media (min-width: 640px) {
+    /* Icon rail: one column; labels show as tooltips on hover and keyboard focus. */
     .rail {
       position: sticky;
       top: 0;
       height: 100vh;
-      padding: 16px 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      padding: 10px 0;
       border-top: 0;
       border-right: 1px solid var(--color-line);
     }
     .secondary,
     .secondary.expanded {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      position: static;
-      min-width: 0;
-      padding: 0;
-      margin-top: 12px;
-      border: 0;
-      box-shadow: none;
+      display: contents;
+    }
+    .rail :global(.rail-label) {
+      position: absolute;
+      left: calc(100% + 8px);
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--color-ink);
+      color: #fff;
+      font-size: 12px;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .rail :global(.rail-btn:hover .rail-label),
+    .rail :global(.rail-btn:focus-visible .rail-label) {
+      opacity: 1;
     }
   }
 </style>

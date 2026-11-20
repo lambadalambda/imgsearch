@@ -51,38 +51,36 @@
   });
 
   const base =
-    "inline-flex items-center min-h-11 px-3 py-1.5 bg-surface border border-line rounded-full text-ink-2 text-[13px] font-medium leading-none whitespace-nowrap cursor-pointer transition-[background-color,border-color,color] duration-100 ease-soft";
-  const inactive = "hover:bg-bg-2 hover:border-line-2";
-  const active = "bg-ink text-[#fffdf8] border-ink";
+    "inline-flex items-center min-h-11 sm:min-h-7 px-3 sm:px-0 bg-surface sm:bg-transparent border border-line sm:border-0 rounded-full text-[13px] leading-none whitespace-nowrap cursor-pointer";
+  const inactive = "text-ink-2 sm:text-muted hover:text-ink sm:hover:underline";
+  const active = "bg-ink text-[#fffdf8] border-ink sm:bg-transparent sm:text-ink sm:font-semibold";
 </script>
 
-<div data-browse-tags class="px-5 sm:px-9 mt-1 sm:mt-3">
-  <div
-    class="flex items-center gap-2 min-h-11 sm:min-h-0 sm:mb-1 text-xs text-muted"
-  >
+<!-- Tag shortcuts. Desktop: quiet links at the end of the scope line. Phone: behind a disclosure. -->
+<div data-browse-tags class="flex-1 min-w-0 basis-full sm:basis-40 sm:border-l sm:border-line sm:pl-3">
+  <div class="flex items-center gap-2 min-h-11 sm:hidden text-xs text-muted">
     <button
       bind:this={disclosure}
       type="button"
-      class="sm:hidden min-h-11 text-sm font-semibold text-accent cursor-pointer"
+      class="min-h-11 text-sm font-semibold text-accent cursor-pointer"
       aria-expanded={expanded}
       aria-controls="browse-tags"
       onclick={() => (expanded = !expanded)}>Browse tags</button
     >
-    <span class="hidden sm:inline font-semibold">Browse tags</span>
-    <span id="tag-switch-hint">Replaces current query</span>
   </div>
+  <span id="tag-switch-hint" class="sr-only">Replaces current query</span>
   <div class="tag-options relative min-w-0" class:expanded>
     <nav
       id="browse-tags"
       bind:this={navEl}
       onscroll={updateOverflow}
-      class="scroll-x-soft flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1"
+      class="scroll-x-soft flex flex-nowrap items-center gap-1.5 sm:gap-3 overflow-x-auto pb-1 sm:pb-0"
       aria-label="Browse tags"
       aria-describedby="tag-switch-hint"
     >
       <button
         type="button"
-        class="{base} {$mode.mode === 'library' ? active : inactive}"
+        class="{base} {$mode.mode === 'library' ? active : inactive} {$mode.mode === 'library' ? 'sm:hidden' : ''}"
         onclick={() => {
           setLibrary();
           collapse();
@@ -91,7 +89,7 @@
         Browse library
       </button>
 
-      {#each $topTags.slice(0, 8) as entry (entry.tag)}
+      {#each $topTags.slice(0, 12) as entry (entry.tag)}
         <button
           type="button"
           class="{base} {isActiveTag(entry.tag) ? active : inactive}"

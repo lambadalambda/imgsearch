@@ -6,138 +6,99 @@
     libraryMedia,
     librarySort,
     openUpload,
-    setLibrary,
     setCollections,
-    stats,
+    blendDraft,
   } from "../lib/stores";
-  import { filterSummary } from "../lib/searchPresentation";
-  import { formatCount } from "../lib/utils";
+  import { filterSummary, hasSearchChrome } from "../lib/searchPresentation";
+  import Icon from "./Icon.svelte";
+  import SearchBar from "./SearchBar.svelte";
 
   let filtersOpen = $state(false);
-  const showFilters = $derived(
-    $mode.mode !== "settings" && $mode.mode !== "stats",
-  );
-  const scope = $derived(
-    $mode.mode === "search"
-      ? "Text search · Library"
-      : $mode.mode === "tag"
-        ? "Browse tag · Library"
-        : $mode.mode === "byimage"
-          ? "Image search · Library"
-          : $mode.mode === "similar"
-            ? "Similar media · Library"
-            : "",
-  );
+  const searchable = $derived(hasSearchChrome($mode.mode));
+  const showFilters = $derived($mode.mode !== "settings" && $mode.mode !== "stats");
+  const ranked = $derived(["search", "tag", "similar", "byimage"].includes($mode.mode));
   const control =
-    "inline-flex min-h-11 items-center gap-2 px-3 border border-line-2 rounded-xl bg-surface text-ink-2 text-[13px]";
+    "inline-flex h-11 sm:h-9 items-center gap-1.5 px-2.5 border border-line rounded-[9px] bg-surface text-ink-2 text-[13px]";
 </script>
 
-<header class="px-5 sm:px-9 pt-2 sm:pt-6">
-  <div class="flex items-center gap-3 min-h-11">
-    <div class="flex-1 min-w-0">
-      {#if scope}
-        <p data-search-scope class="m-0 text-xs text-muted">{scope}</p>
-      {:else if $mode.mode === "collection"}
-        <button
-          class="text-xs text-accent min-h-11 cursor-pointer"
-          onclick={setCollections}>← Collections</button
-        >
+<!-- One bar for search, filters and Upload. Views without search show their title here. -->
+<header class="top-bar {$blendDraft.open && searchable ? '' : 'sticky top-0'} z-20 flex flex-wrap items-center gap-2 px-2 sm:px-4 py-2 bg-bg/90 backdrop-blur">
+  {#if searchable}
+    <SearchBar />
+  {:else}
+    <div class="flex-1 min-w-0 flex items-center gap-3 min-h-11 px-2">
+      {#if $mode.mode === "collection"}
+        <button class="text-sm text-accent min-h-11 cursor-pointer shrink-0" onclick={setCollections}>← Collections</button>
       {/if}
-      <h1
-        class="font-display m-0 text-[22px] sm:text-[30px] font-semibold leading-tight break-words"
-      >
-        {$headline}
-      </h1>
+      <h1 class="font-display m-0 text-[20px] font-semibold leading-tight truncate">{$headline}</h1>
     </div>
+  {/if}
+
+  {#if showFilters}
     <button
       type="button"
-      data-upload-trigger
-      onclick={openUpload}
-      class="min-h-11 px-4 bg-ink text-white rounded-full text-sm cursor-pointer"
-      >Upload</button
+      class="{control} sm:hidden cursor-pointer"
+      aria-label="Filters"
+      aria-expanded={filtersOpen}
+      aria-controls="filter-options"
+      onclick={() => (filtersOpen = !filtersOpen)}
     >
-  </div>
-  {#if $mode.mode === "library" && $stats}
-    <p data-library-totals class="hidden sm:block mt-2 mb-0 text-xs text-muted">
-      Library totals · {formatCount($stats.images)} images · {formatCount(
-        $stats.videos,
-      )} videos
-    </p>
-  {/if}
-  {#if showFilters}
-    <div class="flex items-center gap-2 min-h-11 mt-1">
-      <button
-        type="button"
-        class="sm:hidden min-h-11 min-w-11 text-sm font-semibold text-accent cursor-pointer"
-        aria-expanded={filtersOpen}
-        aria-controls="filter-options"
-        onclick={() => (filtersOpen = !filtersOpen)}>Filters</button
-      >
-      <p data-filter-summary class="m-0 text-[12px] text-muted">
-        {filterSummary($mode.mode, $libraryMedia, $librarySort, $includeNSFW)}
-      </p>
-    </div>
-    <div
-      id="filter-options"
-      data-filter-options
-      class="filter-options flex-wrap items-center gap-2 pb-2"
-      class:expanded={filtersOpen}
-    >
+      <Icon name="sort" class="w-[18px] h-[18px]" />
+    </button>
+    <div id="filter-options" data-filter-options class="filter-options items-center gap-2" class:expanded={filtersOpen}>
       {#if $mode.mode === "library" || $mode.mode === "search"}
-        <label class={control}>
-          <span>Media</span>
-          <select
-            data-library-media
-            bind:value={$libraryMedia}
-            aria-label={$mode.mode === "search" ? "Filter search media" : "Filter library media"}
-            class="min-h-11 bg-transparent font-semibold cursor-pointer"
-          >
-            <option value="all">Images + videos</option>
-            <option value="images">Images only</option>
-            <option value="videos">Videos only</option>
-          </select>
-        </label>
+        <select
+          data-library-media
+          bind:value={$libraryMedia}
+          aria-label={$mode.mode === "search" ? "Filter search media" : "Filter library media"}
+          class="{control} font-medium cursor-pointer"
+        >
+          <option value="all">Images + videos</option>
+          <option value="images">Images only</option>
+          <option value="videos">Videos only</option>
+        </select>
       {/if}
       {#if $mode.mode === "library"}
-        <label class={control}>
-          <span>Sort</span>
-          <select
-            data-library-sort
-            bind:value={$librarySort}
-            aria-label="Sort library"
-            class="min-h-11 bg-transparent font-semibold cursor-pointer"
-          >
-            <option value="random">Random</option>
-            <option value="newest">Recently added</option>
-            <option value="captured">Date taken</option>
-          </select>
-        </label>
+        <select data-library-sort bind:value={$librarySort} aria-label="Sort library" class="{control} font-medium cursor-pointer">
+          <option value="random">Random</option>
+          <option value="newest">Recently added</option>
+          <option value="captured">Date taken</option>
+        </select>
       {/if}
-      <label class="{control} cursor-pointer">
-        <input
-          type="checkbox"
-          data-nsfw-toggle
-          bind:checked={$includeNSFW}
-          class="w-4 h-4 accent-accent"
-        />
+      <label class="{control} cursor-pointer" title={$includeNSFW ? "NSFW items are shown" : "NSFW items are hidden"}>
+        <input type="checkbox" data-nsfw-toggle bind:checked={$includeNSFW} class="w-4 h-4 accent-accent" />
         <span>{$includeNSFW ? "NSFW: Shown" : "NSFW: Hidden"}</span>
       </label>
-      {#if ["search", "tag", "similar", "byimage"].includes($mode.mode)}
-        <p class="text-xs text-muted m-0">
-          {$mode.mode === "search" ? "Sort is" : "Type and sort are"} available in <button
-            type="button"
-            class="min-h-11 underline cursor-pointer"
-            onclick={setLibrary}>Library</button
-          > only.
-        </p>
+      {#if ranked}
+        <p class="sr-only">{$mode.mode === "search" ? "Sort is" : "Type and sort are"} available in Library only.</p>
       {/if}
     </div>
+  {/if}
+
+  <button
+    type="button"
+    data-upload-trigger
+    onclick={openUpload}
+    aria-label="Upload"
+    class="ml-auto inline-flex items-center gap-1.5 h-11 sm:h-9 px-3 bg-ink text-white rounded-[9px] text-sm font-semibold cursor-pointer"
+  >
+    <Icon name="upload" class="w-4 h-4" />
+    <span class="hidden md:inline">Upload</span>
+  </button>
+
+  {#if showFilters}
+    <p data-filter-summary class="basis-full m-0 px-2 text-[12px] text-muted sm:sr-only">
+      {filterSummary($mode.mode, $libraryMedia, $librarySort, $includeNSFW)}
+    </p>
   {/if}
 </header>
 
 <style>
   .filter-options {
     display: none;
+    order: 10;
+    flex-basis: 100%;
+    flex-wrap: wrap;
   }
   .filter-options.expanded {
     display: flex;
@@ -145,6 +106,9 @@
   @media (min-width: 640px) {
     .filter-options {
       display: flex;
+      order: 0;
+      flex-basis: auto;
+      flex-wrap: nowrap;
     }
   }
 </style>
