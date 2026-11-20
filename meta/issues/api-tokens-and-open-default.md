@@ -22,5 +22,6 @@ Scripts and LLM agents needed a startup key to use the API, and the key could on
 
 - This reverses a guard from [054](054-harden-ui-api-cookie-auth.md): a non-loopback bind without a key now starts with a warning. The built-in development key is removed.
 - The cookie model from 054 is unchanged, so tokens do not protect against a client that loads the UI first. A reverse proxy with authentication is still the way to protect an exposed instance.
-- On an open instance, the settings endpoints can send requests to a caller-chosen URL (remote annotation test and model list) and can include the stored remote API key. This was already possible for anyone who could load the UI.
+- Security review 2026-11-20, fixed: cross-site browser requests to `/api` and `/media` are refused (an open API on localhost was reachable from any website through the owner's browser); the stored remote annotation key is used only for the stored base URL; the cookie is minted only on `/` and includes the startup key in its signature.
+- Security review, open: no `Host` check (DNS rebinding against a loopback instance), no way to revoke the UI cookie except a new startup key, and the remote annotation test and model list still send requests to a caller-chosen URL (without the stored key).
 - `internal/webui/llms.txt` is hand-maintained. Update it when an endpoint changes.

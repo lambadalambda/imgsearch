@@ -193,3 +193,10 @@
 - [x] [Add Avoid and video-frame references to Blend](issues/add-avoid-and-video-frame-blend-references.md)
 
 - [x] [Audit and redesign the Atelier UI](issues/audit-and-redesign-atelier-ui.md)
+
+- [x] [Simplify Atelier browsing and Blend composition](issues/simplify-atelier-browsing-and-blend-composition.md)
+- [x] [Show results as an image-only justified grid](issues/image-first-justified-grid.md)
+- [x] [Replace the header, search bar and tag row with one top bar](issues/image-first-compact-shell.md)
+- [x] [Show item details in a docked panel with similar items](issues/image-first-details-panel.md)
+- [x] [Put Blend references in the search field as More/Less like this](issues/image-first-inline-references.md)
+- [x] [Open the API by default and manage API tokens in Settings](issues/api-tokens-and-open-default.md)
