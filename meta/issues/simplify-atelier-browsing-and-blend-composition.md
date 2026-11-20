@@ -6,7 +6,7 @@ The [Atelier audit](../../docs/reviews/atelier-redesign/audit.html) found that c
 
 ## Scope
 
-Use the [four prototypes](../../docs/reviews/atelier-redesign/index.html) to choose a browsing and query layout before implementing it. Astra recommends Field Folio for browsing and the Blend Bench tray during query composition. Keep media management and search capabilities available. Upload retry is tracked separately in [Offer Retry failed in the Upload modal](offer-upload-retry-failed.md).
+Use the [four prototypes](../../docs/reviews/atelier-redesign/index.html) to choose a browsing and query layout before implementing it. Astra recommends Field Folio for browsing and the Blend Bench tray during query composition. Keep media management and search capabilities available. A second set, the [image-first mockups](../../docs/mockups/image-first/index.html) (Sheet, Refine, Trail), is clickable and uses realistic sample media. Upload retry is tracked separately in [Offer Retry failed in the Upload modal](offer-upload-retry-failed.md).
 
 ## Acceptance criteria
 

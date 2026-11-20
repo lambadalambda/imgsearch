@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sheet — imgsearch mockup</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --surface: #fff; --ink: #18181a; --muted: #6a6a70; --line: #e3e3df;
+    --accent: #c2492a; --accent-soft: #fde9e1; --rail: 56px; --top: 56px; --insp: 380px; --gap: 4px;
+    font: 14px/1.45 Inter, "SF Pro Text", system-ui, sans-serif; color: var(--ink);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 0; background: none; padding: 0; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .rail { position: fixed; inset: 0 auto 0 0; width: var(--rail); background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 10px 0; gap: 4px; z-index: 30; }
+  .logo { width: 32px; height: 32px; border-radius: 9px; background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center; margin-bottom: 10px; }
+  .rail button { width: 40px; height: 40px; border-radius: 10px; color: var(--muted); display: grid; place-items: center; position: relative; }
+  .rail button:hover { background: var(--bg); color: var(--ink); }
+  .rail button[aria-current] { background: var(--ink); color: #fff; }
+  .rail button span { position: absolute; left: 48px; background: var(--ink); color: #fff; padding: 3px 8px; border-radius: 6px; font-size: 12px; white-space: nowrap; opacity: 0; pointer-events: none; }
+  .rail button:hover span, .rail button:focus-visible span { opacity: 1; }
+  .rail .spacer { flex: 1; }
+
+  .top { position: sticky; top: 0; margin-left: var(--rail); height: var(--top); background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(10px); display: flex; align-items: center; gap: 10px; padding: 0 16px; z-index: 20; }
+  .search { flex: 1; min-width: 0; max-width: 760px; height: 38px; display: flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 0 6px 0 10px; color: var(--muted); }
+  .search:focus-within { border-color: var(--ink); }
+  .search input { flex: 1; min-width: 60px; border: 0; outline: 0; background: none; color: var(--ink); height: 100%; }
+  .search kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+  .search .imgbtn { height: 28px; padding: 0 8px; border-radius: 7px; display: flex; align-items: center; gap: 5px; font-size: 12px; }
+  .search .imgbtn:hover { background: var(--bg); color: var(--ink); }
+  .ref { display: flex; align-items: center; gap: 4px; height: 28px; padding: 2px 4px 2px 2px; border-radius: 7px; background: var(--bg); font-size: 12px; color: var(--ink); white-space: nowrap; }
+  .ref.avoid { background: #f3e3e3; }
+  .ref img { width: 24px; height: 24px; object-fit: cover; border-radius: 5px; }
+  .ref.avoid img { filter: grayscale(1); }
+  .seg { display: flex; background: #e9e9e5; border-radius: 9px; padding: 3px; }
+  .seg button { height: 30px; padding: 0 11px; border-radius: 7px; color: var(--muted); font-size: 13px; }
+  .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px #0002; }
+  .ctl { height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .primary { height: 36px; padding: 0 14px; border-radius: 9px; background: var(--ink); color: #fff; font-weight: 600; display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+
+  main { margin-left: var(--rail); padding: 0 16px 80px; transition: margin-right .18s; }
+  body.has-insp main, body.has-insp .top { margin-right: var(--insp); }
+  .scope { height: 34px; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+  .scope b { color: var(--ink); font-weight: 600; }
+  .scope .clear { color: var(--accent); font-weight: 600; }
+  .scope .tags:empty { display: none; }
+  .scope .tags { border-left: 1px solid var(--line); padding-left: 12px; display: flex; gap: 12px; overflow: hidden; white-space: nowrap; flex: 1; }
+  .scope .tags button:hover { color: var(--ink); text-decoration: underline; }
+  .scope label { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .scope input[type=range] { width: 90px; accent-color: var(--ink); }
+
+  .grid { display: flex; flex-wrap: wrap; gap: var(--gap); }
+  .tile { position: relative; border-radius: 4px; overflow: hidden; background: #ddd; }
+  .tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .tile > button.open { position: absolute; inset: 0; width: 100%; }
+  .tile[aria-selected="true"] { outline: 3px solid var(--accent); outline-offset: -3px; }
+  .badge { position: absolute; bottom: 6px; padding: 1px 6px; border-radius: 5px; background: #000a; color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 3px; pointer-events: none; }
+  .badge.dur { right: 6px; bottom: auto; top: 6px; } .badge.score { left: 6px; }
+  .hover { position: absolute; inset: auto 0 0 0; padding: 26px 6px 6px 8px; background: linear-gradient(transparent, #000c); color: #fff; display: flex; align-items: flex-end; gap: 4px; opacity: 0; transition: opacity .12s; pointer-events: none; }
+  .tile:hover .hover, .tile:focus-within .hover { opacity: 1; }
+  .tile:hover .badge, .tile:focus-within .badge { opacity: 0; }
+  .hover .t { flex: 1; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hover button { pointer-events: auto; width: 28px; height: 28px; border-radius: 7px; background: #fff2; color: #fff; display: grid; place-items: center; flex: none; }
+  .hover button:hover { background: #fff; color: #000; }
+  .empty { padding: 80px 0; text-align: center; color: var(--muted); }
+
+  .insp { position: fixed; inset: 0 0 0 auto; width: var(--insp); background: var(--surface); border-left: 1px solid var(--line); z-index: 25; display: flex; flex-direction: column; transform: translateX(100%); transition: transform .18s; }
+  body.has-insp .insp { transform: none; }
+  .insp header { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  .insp header .pos { flex: 1; padding-left: 4px; }
+  .ib { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); }
+  .ib:hover { background: var(--bg); color: var(--ink); }
+  .insp .body { overflow: auto; flex: 1; }
+  .preview { background: #111; display: grid; place-items: center; position: relative; }
+  .preview img { max-width: 100%; max-height: 46vh; display: block; }
+  .preview .playbtn { position: absolute; width: 56px; height: 56px; border-radius: 50%; background: #fffd; color: #000; display: grid; place-items: center; }
+  .meta { padding: 14px 16px 20px; }
+  .meta h2 { font-size: 17px; line-height: 1.25; margin: 0 0 6px; }
+  .meta p { margin: 0 0 12px; color: var(--muted); }
+  .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 14px; }
+  .acts button { height: 36px; border-radius: 9px; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; }
+  .acts button:hover { border-color: var(--ink); }
+  .acts .wide { grid-column: 1 / -1; background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 14px; }
+  .chips button { padding: 3px 9px; border-radius: 99px; background: var(--bg); font-size: 12px; }
+  .chips button:hover { background: var(--accent-soft); color: var(--accent); }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 12px; }
+  dd { margin: 0; color: var(--ink); text-align: right; }
+  .insp footer { padding: 8px 16px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); display: flex; gap: 12px; }
+  .insp footer kbd { font: 10px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 3px; }
+  .menu { position: relative; }
+  .menu div { position: absolute; right: 0; top: 36px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 30px -10px #0005; padding: 4px; min-width: 170px; z-index: 5; }
+  .menu div button { display: flex; width: 100%; padding: 7px 10px; border-radius: 7px; gap: 8px; align-items: center; font-size: 13px; }
+  .menu div button:hover { background: var(--bg); }
+  .menu div .danger { color: #a33636; }
+
+  .full { position: fixed; inset: 0; background: #0b0b0c; z-index: 50; display: grid; place-items: center; }
+  .full img { max-width: 100vw; max-height: 100vh; }
+  .full button { position: absolute; top: 14px; right: 14px; color: #fff; width: 40px; height: 40px; border-radius: 50%; background: #fff2; display: grid; place-items: center; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 8px 14px; border-radius: 99px; font-size: 13px; z-index: 60; }
+  .tabbar { display: none; }
+
+  @media (max-width: 760px) {
+    :root { --rail: 0px; --insp: 100vw; --gap: 2px; }
+    .rail { display: none; }
+    .top { padding: 0 10px; gap: 6px; }
+    .top .seg, .top .ctl span, .search kbd, .imgbtn span, .primary span, .scope label, .insp footer { display: none; }
+    .top .ctl { padding: 0 9px; }
+    .primary { padding: 0 10px; }
+    main { padding: 0 2px 90px; }
+    .scope { padding: 0 8px; }
+    body.has-insp main, body.has-insp .top { margin-right: 0; }
+    .preview img { max-height: 56vh; }
+    .hover { display: none; }
+    .tabbar { display: flex; position: fixed; inset: auto 0 0 0; height: 58px; padding-bottom: env(safe-area-inset-bottom); background: var(--surface); border-top: 1px solid var(--line); z-index: 22; }
+    .tabbar button { flex: 1; display: grid; place-items: center; align-content: center; gap: 2px; font-size: 11px; color: var(--muted); }
+    .tabbar button[aria-current] { color: var(--ink); font-weight: 600; }
+  }
+</style>
+</head>
+<body>
+<nav class="rail" aria-label="Primary">
+  <div class="logo">i</div>
+  <button aria-current="page" data-icon="grid"><span>Library</span></button>
+  <button data-icon="folder"><span>Collections</span></button>
+  <button data-icon="play"><span>Feed — random video</span></button>
+  <div class="spacer"></div>
+  <button data-icon="copy"><span>Duplicates</span></button>
+  <button data-icon="chart"><span>Statistics</span></button>
+  <button data-icon="settings"><span>Settings</span></button>
+</nav>
+
+<div class="top">
+  <label class="search">
+    <span data-icon="search"></span>
+    <span id="refs" style="display:contents"></span>
+    <input id="q" placeholder="Search 4,700 items, or paste an image" autocomplete="off">
+    <kbd>/</kbd>
+    <button class="imgbtn" data-icon="image" data-size="16" title="Search by image: choose, paste or drop"><span>Image</span></button>
+  </label>
+  <div class="seg" id="media" role="group" aria-label="Media type">
+    <button data-v="all" aria-pressed="true">All</button><button data-v="image" aria-pressed="false">Images</button><button data-v="video" aria-pressed="false">Videos</button>
+  </div>
+  <button class="ctl" id="sort" data-icon="sliders" data-size="16"><span id="sortlabel">Random</span></button>
+  <button class="ctl" id="nsfw" data-icon="eyeoff" data-size="16" title="NSFW hidden. Click to show." aria-pressed="false"><span>NSFW hidden</span></button>
+  <button class="primary" data-icon="upload" data-size="16"><span>Upload</span></button>
+</div>
+
+<main>
+  <div class="scope">
+    <span id="scope"></span>
+    <span class="tags" id="tags"></span>
+    <label>Size <input type="range" id="density" min="110" max="320" value="210" aria-label="Thumbnail size"></label>
+  </div>
+  <div class="grid" id="grid"></div>
+</main>
+
+<aside class="insp" id="insp" aria-label="Details"></aside>
+
+<nav class="tabbar" aria-label="Primary">
+  <button aria-current="page" data-icon="grid" data-size="20">Library</button>
+  <button data-icon="folder" data-size="20">Collections</button>
+  <button data-icon="play" data-size="20">Feed</button>
+  <button data-icon="more" data-size="20">More</button>
+</nav>
+
+<script src="catalog.js"></script>
+<script src="lib.js"></script>
+<script>
+const { run, byId, pct, icon, esc, justify, topTags, totals } = IMG;
+const $ = (s) => document.querySelector(s);
+const state = { text: "", use: [], avoid: [], tag: "", media: "all", sort: 0, selected: null, results: [] };
+const SORTS = ["Random", "Recently added", "Date taken"];
+
+function render() {
+  const searching = state.text || state.use.length;
+  state.results = run(state);
+  if (!searching && state.sort) state.results.sort((a, b) => b.item.added.localeCompare(a.item.added));
+  const n = state.results.length;
+  $("#scope").innerHTML = searching || state.tag
+    ? `<b>${n} matches</b> for ${[state.text && `"${esc(state.text)}"`, state.tag && `tag ${esc(state.tag)}`, state.use.length && `${state.use.length} image${state.use.length > 1 ? "s" : ""}`, state.avoid.length && `avoiding ${state.avoid.length}`].filter(Boolean).join(" + ")} · <button class="clear">Clear</button>`
+    : `<b>Library</b> · ${totals.images.toLocaleString()} images · ${totals.videos.toLocaleString()} videos`;
+  $("#tags").innerHTML = searching || state.tag ? "" : topTags.map((t) => `<button data-tag="${esc(t)}">${esc(t)}</button>`).join("");
+  $("#sort").style.display = searching ? "none" : "";
+  $("#sortlabel").textContent = SORTS[state.sort];
+  $("#refs").innerHTML = [...state.use.map((id) => [id, ""]), ...state.avoid.map((id) => [id, "avoid"])]
+    .map(([id, cls]) => `<span class="ref ${cls}"><img src="${byId[id].src}" alt="">${cls ? "Avoid" : "Like"}<button data-unref="${id}" aria-label="Remove reference">${icon("x", 14)}</button></span>`).join("");
+  layout();
+  renderInspector();
+}
+
+function layout() {
+  const grid = $("#grid");
+  const target = matchMedia("(max-width: 760px)").matches ? 120 : Number($("#density").value);
+  const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gap"));
+  const rows = justify(state.results, grid.clientWidth, target, gap);
+  grid.innerHTML = rows.length ? rows.map(({ item, score, w, h }) => `
+    <div class="tile" style="width:${w}px;height:${h}px" data-id="${item.id}" aria-selected="${item.id === state.selected}">
+      <img src="${item.src}" alt="" loading="lazy">
+      <button class="open" aria-label="Open ${esc(item.title)}"></button>
+      ${score != null ? `<span class="badge score">${pct(score)}</span>` : ""}
+      ${item.kind === "video" ? `<span class="badge dur">${icon("play", 10)}${item.dur}</span>` : ""}
+      <div class="hover"><span class="t">${esc(item.title)}</span>
+        <button data-act="similar" title="Find similar">${icon("similar", 15)}</button>
+        <button data-act="save" title="Save to collection">${icon("save", 15)}</button>
+        <button data-act="use" title="More like this (add to search)">${icon("plus", 15)}</button>
+        <button data-act="avoid" title="Less like this (avoid in search)">${icon("minus", 15)}</button>
+      </div>
+    </div>`).join("") : `<div class="empty">No matches. Try fewer words or remove a reference.</div>`;
+}
+
+function renderInspector() {
+  const it = byId[state.selected];
+  document.body.classList.toggle("has-insp", !!it);
+  if (!it) return;
+  const idx = state.results.findIndex((r) => r.item.id === it.id);
+  $("#insp").innerHTML = `
+    <header>
+      <button class="ib" data-nav="-1" aria-label="Previous">${icon("left")}</button>
+      <button class="ib" data-nav="1" aria-label="Next">${icon("right")}</button>
+      <span class="pos">${idx + 1} of ${state.results.length}</span>
+      <button class="ib" data-act="full" aria-label="Full screen" title="Full screen">${icon("expand")}</button>
+      <span class="menu"><button class="ib" data-act="menu" aria-label="More actions">${icon("more")}</button></span>
+      <button class="ib" data-act="close" aria-label="Close details">${icon("x")}</button>
+    </header>
+    <div class="body">
+      <div class="preview"><img src="${it.src}" alt="">${it.kind === "video" ? `<span class="playbtn">${icon("play", 24)}</span>` : ""}</div>
+      <div class="meta">
+        <h2>${esc(it.title)}</h2>
+        <p>${esc(it.summary)}</p>
+        <div class="acts">
+          <button class="wide" data-act="similar">${icon("similar", 16)}Find similar</button>
+          <button data-act="save">${icon("save", 16)}Save</button>
+          ${it.kind === "video" ? `<button data-act="feed">${icon("play", 16)}Start feed</button>` : `<button data-act="edit">${icon("edit", 16)}Edit</button>`}
+          <button data-act="use">${icon("plus", 16)}More like this</button>
+          <button data-act="avoid">${icon("minus", 16)}Less like this</button>
+        </div>
+        <div class="chips">${it.tags.map((t) => `<button data-tag="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+        <dl><dt>Type</dt><dd>${it.kind === "video" ? `Video · ${it.dur}` : "Image"}</dd><dt>Size</dt><dd>${it.w} × ${it.h} · ${it.size}</dd><dt>Added</dt><dd>${it.added}</dd><dt>Annotation</dt><dd>Complete</dd></dl>
+      </div>
+    </div>
+    <footer><span><kbd>←</kbd><kbd>→</kbd>browse</span><span><kbd>Space</kbd>full screen</span><span><kbd>S</kbd>similar</span><span><kbd>Esc</kbd>close</span></footer>`;
+  document.querySelectorAll(".tile").forEach((t) => t.setAttribute("aria-selected", t.dataset.id === it.id));
+  document.querySelector(`.tile[data-id="${it.id}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+function toast(msg) {
+  document.querySelector(".toast")?.remove();
+  const el = Object.assign(document.createElement("div"), { className: "toast", textContent: msg });
+  document.body.append(el);
+  setTimeout(() => el.remove(), 1800);
+}
+
+function act(name, id) {
+  const it = byId[id];
+  if (name === "similar") Object.assign(state, { text: "", tag: "", use: [id], avoid: [], selected: null });
+  else if (name === "use" || name === "avoid") {
+    state.use = state.use.filter((x) => x !== id);
+    state.avoid = state.avoid.filter((x) => x !== id);
+    state[name].push(id);
+    if (state.selected === id) state.selected = null;
+  } else if (name === "close") state.selected = null;
+  else if (name === "full") return void document.body.insertAdjacentHTML("beforeend", `<div class="full"><img src="${it.src}" alt=""><button aria-label="Close">${icon("x")}</button></div>`);
+  else if (name === "menu") {
+    const m = document.querySelector(".menu");
+    return void (m.querySelector("div") ? m.querySelector("div").remove() : m.insertAdjacentHTML("beforeend", `<div><button>${icon("edit", 15)}Edit title and tags</button><button>${icon("eyeoff", 15)}Flag NSFW</button><button>${icon("undo", 15)}Re-annotate</button><button class="danger">${icon("trash", 15)}Delete…</button></div>`));
+  } else return toast({ save: "Mock: collection picker opens here", feed: "Mock: Feed starts from this video", edit: "Mock: title and tags become editable" }[name] || "Mock");
+  render();
+  if (name !== "close") scrollTo(0, 0);
+}
+
+function move(d) {
+  const i = state.results.findIndex((r) => r.item.id === state.selected);
+  const next = state.results[Math.max(0, Math.min(state.results.length - 1, i + d))];
+  if (next) { state.selected = next.item.id; renderInspector(); }
+}
+
+document.addEventListener("click", (e) => {
+  const full = e.target.closest(".full");
+  if (full) return full.remove();
+  const b = e.target.closest("button");
+  if (!b) return;
+  const tile = b.closest(".tile");
+  if (b.dataset.act) act(b.dataset.act, tile ? tile.dataset.id : state.selected);
+  else if (b.classList.contains("open")) { state.selected = tile.dataset.id; renderInspector(); setTimeout(layout, 200); }
+  else if (b.dataset.nav) move(Number(b.dataset.nav));
+  else if (b.dataset.tag) { Object.assign(state, { tag: b.dataset.tag, text: "", use: [], avoid: [], selected: null }); $("#q").value = ""; render(); }
+  else if (b.dataset.unref) { state.use = state.use.filter((x) => x !== b.dataset.unref); state.avoid = state.avoid.filter((x) => x !== b.dataset.unref); render(); }
+  else if (b.classList.contains("clear")) { Object.assign(state, { text: "", tag: "", use: [], avoid: [] }); $("#q").value = ""; render(); }
+  else if (b.dataset.v) { state.media = b.dataset.v; document.querySelectorAll("#media button").forEach((x) => x.setAttribute("aria-pressed", x === b)); render(); }
+  else if (b.id === "sort") { state.sort = (state.sort + 1) % SORTS.length; render(); }
+  else if (b.id === "nsfw") { const on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", on); b.querySelector("span").textContent = on ? "NSFW shown" : "NSFW hidden"; }
+  else if (b.closest(".rail, .tabbar, .primary, .imgbtn") || b.classList.contains("primary") || b.classList.contains("imgbtn")) toast("Mock: not part of this prototype");
+});
+$("#q").addEventListener("input", (e) => { state.text = e.target.value; state.tag = ""; state.selected = null; render(); });
+$("#density").addEventListener("input", layout);
+addEventListener("resize", layout);
+document.addEventListener("transitionend", (e) => e.target.tagName === "MAIN" && layout());
+document.addEventListener("keydown", (e) => {
+  const typing = e.target.tagName === "INPUT" && e.target.type !== "range";
+  if (e.key === "/" && !typing) { e.preventDefault(); $("#q").focus(); }
+  else if (e.key === "Escape") { if (document.querySelector(".full")) document.querySelector(".full").remove(); else if (typing) e.target.blur(); else act("close"); }
+  else if (typing || !state.selected) return;
+  else if (e.key === "ArrowRight") move(1);
+  else if (e.key === "ArrowLeft") move(-1);
+  else if (e.key === " ") { e.preventDefault(); document.querySelector(".full") ? document.querySelector(".full").remove() : act("full", state.selected); }
+  else if (e.key === "s") act("similar", state.selected);
+});
+render();
+</script>
+</body>
+</html>

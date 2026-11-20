@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Image-first mockups — imgsearch</title>
+<style>
+  :root { font: 15px/1.55 Inter, "SF Pro Text", system-ui, sans-serif; color: #1c1c1e; background: #f6f6f4; }
+  body { margin: 0 auto; max-width: 1180px; padding: 40px 24px 80px; }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  h2 { font-size: 21px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; max-width: 70ch; }
+  .lead { color: #55555c; margin-bottom: 36px; }
+  section { display: grid; grid-template-columns: minmax(0, 1fr) 150px minmax(0, 340px); gap: 20px; align-items: start; padding: 28px 0; border-top: 1px solid #deded9; }
+  section img { width: 100%; display: block; border-radius: 8px; border: 1px solid #deded9; }
+  .tag { font-size: 12px; color: #c2492a; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  ul { margin: 0 0 14px; padding-left: 18px; } li { margin-bottom: 4px; }
+  a.open { display: inline-block; padding: 8px 16px; border-radius: 8px; background: #1c1c1e; color: #fff; text-decoration: none; font-weight: 600; }
+  .note { color: #55555c; font-size: 13px; border-top: 1px solid #deded9; padding-top: 20px; }
+  @media (max-width: 860px) { section { grid-template-columns: 1fr 110px; } section > div { grid-column: 1 / -1; grid-row: 1; } }
+</style>
+</head>
+<body>
+<h1>Image-first mockups</h1>
+<p class="lead">Three different ways to use the library, not three skins. Each one is clickable: search, filters, similar, and Use/Avoid references work on a 42-item sample library. In the current Library, 1440 × 900 shows about six items because cards carry a title, a description and tags. All three mockups move that text off the grid.</p>
+
+<section>
+  <a href="sheet.html"><img src="previews/sheet-1440.jpg" alt="Sheet on desktop"></a>
+  <a href="sheet.html"><img src="previews/sheet-390.jpg" alt="Sheet on a phone"></a>
+  <div>
+    <span class="tag">Browse first</span>
+    <h2>Sheet</h2>
+    <p>A dense grid of images only, with details in a docked panel that does not cover the grid.</p>
+    <ul>
+      <li>28 items in the first screen at 1440 × 900.</li>
+      <li>One 56 px bar holds search, media type, sort, NSFW and Upload.</li>
+      <li>Select an item, then use the arrow keys to move through the grid with the panel open.</li>
+      <li>Admin pages (Duplicates, Statistics, Settings) move to the bottom of an icon rail.</li>
+    </ul>
+    <a class="open" href="sheet.html">Open Sheet</a>
+  </div>
+</section>
+
+<section>
+  <a href="refine.html"><img src="previews/refine-1440.jpg" alt="Refine on desktop"></a>
+  <a href="refine.html"><img src="previews/refine-390.jpg" alt="Refine on a phone"></a>
+  <div>
+    <span class="tag">Search first</span>
+    <h2>Refine</h2>
+    <p>Blend becomes "More like this" and "Less like this" on each result. References collect in the query bar; results change only when you select Update results.</p>
+    <ul>
+      <li>The query bar with references is 114 px tall. The current Blend draft is about 508 px.</li>
+      <li>Dashed references are not applied yet. Discard changes puts the bar back to the last search.</li>
+      <li>Each search is a step. The arrows go back and forward between searches.</li>
+      <li>The viewer has the same More/Less buttons and a filmstrip of the results.</li>
+    </ul>
+    <a class="open" href="refine.html">Open Refine</a>
+  </div>
+</section>
+
+<section>
+  <a href="trail.html"><img src="previews/trail-1440.jpg" alt="Trail on desktop"></a>
+  <a href="trail.html"><img src="previews/trail-390.jpg" alt="Trail on a phone"></a>
+  <div>
+    <span class="tag">Explore first</span>
+    <h2>Trail</h2>
+    <p>Opening an item shows it next to its nearest neighbors. Select a neighbor to continue from there. The strip at the top keeps the path.</p>
+    <ul>
+      <li>The viewer and Find similar are one view, so there is no modal to close.</li>
+      <li>Tags on the open item narrow the neighbors instead of replacing the query.</li>
+      <li>"Blend these" uses the items on the trail as references.</li>
+      <li>Keeps the current warm Atelier look, so it is the smallest visual change.</li>
+    </ul>
+    <a class="open" href="trail.html">Open Trail</a>
+  </div>
+</section>
+
+<p class="note">Limits: the sample media is AI-generated and "video" items are still frames. Search and similarity are faked from titles and tags in <code>lib.js</code>, so scores are not real. Upload, Collections, Feed, Edit and the More menus show a "Mock" notice. The ideas combine: Sheet's grid and panel can carry Refine's query bar.</p>
+</body>
+</html>

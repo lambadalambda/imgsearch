@@ -1,5 +1,15 @@
 # Redesign mockups
 
+## Image-first mockups (2026-11-20)
+
+`image-first/` has three clickable mockups with different interaction models:
+Sheet (dense grid and docked details), Refine (More/Less like this in a compact
+query bar) and Trail (the viewer shows similar items and keeps your path).
+Open `image-first/index.html`. They work offline. The sample media is
+AI-generated; search and similarity are faked in `image-first/lib.js`.
+
+## First round (historical)
+
 Three exploratory directions for the imgsearch web UI. Each is a single
 self-contained HTML file in this directory:
 
