@@ -116,7 +116,7 @@
 <form
   onpaste={handlePaste}
   data-search-form
-  class="flex-1 min-w-0 max-w-[820px] h-11 sm:h-10 flex items-center gap-1 pl-2.5 pr-1 bg-surface border rounded-[10px] focus-within:border-ink {dragOver
+  class="flex-1 min-w-0 sm:min-w-[260px] max-w-[820px] h-11 sm:h-10 flex items-center gap-1 pl-2.5 pr-1 bg-surface border rounded-[10px] focus-within:border-ink {dragOver
     ? 'border-accent border-dashed'
     : 'border-line'}"
   onsubmit={submit}
@@ -139,7 +139,7 @@
     class="flex-1 min-w-0 h-full bg-transparent border-0 outline-none text-ink text-base sm:text-sm placeholder:text-muted-2"
   />
   {#if $blendDraft.searchValue}
-    <button type="button" class="inline-grid place-items-center w-9 h-9 text-muted rounded-lg cursor-pointer hover:bg-bg-2 hover:text-ink" aria-label="Clear search" onclick={clear}>
+    <button type="button" class="inline-grid place-items-center shrink-0 w-11 h-11 sm:w-9 sm:h-9 text-muted rounded-lg cursor-pointer hover:bg-bg-2 hover:text-ink" aria-label="Clear search" onclick={clear}>
       <Icon name="close" class="w-[14px] h-[14px]" />
     </button>
   {/if}
@@ -157,7 +157,7 @@
   />
   <button
     type="button"
-    class="shrink-0 inline-flex items-center gap-1.5 h-9 sm:h-8 px-2.5 rounded-lg text-[13px] text-muted cursor-pointer hover:bg-bg-2 hover:text-ink"
+    class="shrink-0 inline-flex items-center justify-center gap-1.5 h-11 min-w-11 sm:h-8 sm:min-w-0 px-2.5 rounded-lg text-[13px] text-muted cursor-pointer hover:bg-bg-2 hover:text-ink"
     aria-label={$blendDraft.open ? "Add images" : "Search by image"}
     title="Search by image: choose, paste or drop"
     onclick={() => pickerEl.click()}
@@ -166,7 +166,8 @@
     <span class="hidden lg:inline">{$blendDraft.open ? "Add images" : "Image"}</span>
   </button>
 </form>
-<div class="basis-full order-last empty:hidden">
+{#if $blendDraft.open || $blendDraft.error}
+<div class="basis-full order-last">
   {#if $blendDraft.error && !$blendDraft.open}
     <p role="status" class="max-w-[820px] m-0 text-sm text-bad">{$blendDraft.error}</p>
   {/if}
@@ -205,3 +206,4 @@
     </form>
   {/if}
 </div>
+{/if}

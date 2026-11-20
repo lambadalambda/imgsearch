@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import {
     mode,
     headline,
@@ -7,6 +8,7 @@
     librarySort,
     openUpload,
     setCollections,
+    setLibrary,
     blendDraft,
   } from "../lib/stores";
   import { filterSummary, hasSearchChrome } from "../lib/searchPresentation";
@@ -17,12 +19,26 @@
   const searchable = $derived(hasSearchChrome($mode.mode));
   const showFilters = $derived($mode.mode !== "settings" && $mode.mode !== "stats");
   const ranked = $derived(["search", "tag", "similar", "byimage"].includes($mode.mode));
+  // "/" focuses search from any view; the desktop rail has no Search item.
+  async function focusSearch(event: KeyboardEvent) {
+    if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target?.closest("input, textarea, select, [contenteditable], [aria-modal=true]")) return;
+    event.preventDefault();
+    if (!searchable) setLibrary();
+    await tick();
+    document.querySelector<HTMLInputElement>("#atelier-search")?.focus();
+  }
+
   const control =
     "inline-flex h-11 sm:h-9 items-center gap-1.5 px-2.5 border border-line rounded-[9px] bg-surface text-ink-2 text-[13px]";
 </script>
 
-<!-- One bar for search, filters and Upload. Views without search show their title here. -->
-<header class="top-bar {$blendDraft.open && searchable ? '' : 'sticky top-0'} z-20 flex flex-wrap items-center gap-2 px-2 sm:px-4 py-2 bg-bg/90 backdrop-blur">
+<svelte:window onkeydown={focusSearch} />
+
+<!-- One bar for search, filters and Upload. Views without search show their title here.
+     The bar scrolls away while the Blend panel or the phone filter panel is open. -->
+<header class="top-bar {($blendDraft.open && searchable) || filtersOpen ? '' : 'sticky top-0'} z-20 flex flex-wrap items-center gap-2 px-2 sm:px-4 py-2 bg-bg/90 backdrop-blur">
   {#if searchable}
     <SearchBar />
   {:else}

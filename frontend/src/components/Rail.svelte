@@ -99,61 +99,23 @@
     }
   }
 
+  // DOM order is the desktop order, so Tab follows what the rail shows.
+  // Phones show the first three as tabs and the others in the More menu.
   const items: RailItem[] = [
-    {
-      id: "library",
-      label: "Library",
-      onClick: () => setLibrary(),
-      activeWhen: (s) => s.mode === "library" || s.mode === "tag",
-    },
-    {
-      id: "search",
-      label: "Search",
-      onClick: focusSearch,
-      activeWhen: (s) => ["search", "byimage", "similar"].includes(s.mode),
-    },
-    {
-      id: "collections",
-      label: "Collections",
-      onClick: setCollections,
-      activeWhen: (s) => s.mode === "collections" || s.mode === "collection",
-    },
-    {
-      id: "settings",
-      label: "Settings",
-      onClick: setSettings,
-      activeWhen: (s) => s.mode === "settings",
-    },
-    {
-      id: "stats",
-      label: "Statistics",
-      onClick: () => setStats(),
-      activeWhen: (s) => s.mode === "stats",
-    },
-    {
-      id: "duplicates",
-      label: "Duplicates",
-      onClick: () => setDuplicates(),
-      activeWhen: (s) => s.mode === "duplicates",
-    },
-    {
-      id: "feed",
-      label: "Feed",
-      onClick: openRandomFeed,
-      activeWhen: () => $feedSeed !== null,
-    },
+    { id: "library", label: "Library", onClick: () => setLibrary(), activeWhen: (s) => s.mode === "library" || s.mode === "tag" },
+    { id: "search", label: "Search", onClick: focusSearch, activeWhen: (s) => ["search", "byimage", "similar"].includes(s.mode) },
+    { id: "collections", label: "Collections", onClick: setCollections, activeWhen: (s) => s.mode === "collections" || s.mode === "collection" },
+    { id: "feed", label: "Feed", onClick: openRandomFeed, activeWhen: () => $feedSeed !== null },
+    { id: "duplicates", label: "Duplicates", onClick: () => setDuplicates(), activeWhen: (s) => s.mode === "duplicates" },
+    { id: "stats", label: "Statistics", onClick: () => setStats(), activeWhen: (s) => s.mode === "stats" },
+    { id: "settings", label: "Settings", onClick: setSettings, activeWhen: (s) => s.mode === "settings" },
   ];
 
-  // Desktop order: browsing destinations at the top, maintenance pages at the bottom.
-  // Search is a rail item on phones only; on desktop the search field is always in the top bar.
-  const desktopOrder: Record<RailItem["id"], string> = {
-    library: "sm:order-1",
-    collections: "sm:order-2",
-    feed: "sm:order-3",
-    duplicates: "sm:order-5 sm:mt-auto",
-    stats: "sm:order-6",
-    settings: "sm:order-7",
+  // Search is a rail item on phones only; on desktop the field is in the top bar ("/" focuses it).
+  // Maintenance pages sit at the bottom of the desktop rail.
+  const desktopClass: Partial<Record<RailItem["id"], string>> = {
     search: "sm:hidden",
+    duplicates: "sm:mt-auto",
   };
   const railBtnBase =
     "rail-btn relative flex items-center gap-3 min-h-11 min-w-11 px-3 sm:px-0 sm:justify-center rounded-xl cursor-pointer text-muted hover:bg-surface hover:text-ink text-sm";
@@ -187,7 +149,7 @@
       {@const isActive = item.activeWhen?.($mode) ?? false}
       <button
         type="button"
-        class="{railBtnBase} {desktopOrder[item.id]} flex-col sm:flex-row justify-center gap-1 py-1 {isActive ? activeBtn : ''}"
+        class="{railBtnBase} {desktopClass[item.id] ?? ''} flex-col sm:flex-row justify-center gap-1 py-1 {isActive ? activeBtn : ''}"
         aria-label={item.label}
         aria-current={isActive ? "page" : undefined}
         data-rail-item={item.id}
@@ -217,7 +179,7 @@
       {@const isActive = item.activeWhen?.($mode) ?? false}
       <button
         type="button"
-        class="{railBtnBase} {desktopOrder[item.id]} {isActive ? activeBtn : ''}"
+        class="{railBtnBase} {desktopClass[item.id] ?? ''} {isActive ? activeBtn : ''}"
         aria-disabled={item.id === "feed" && feedLoading}
         aria-busy={item.id === "feed" && feedLoading ? "true" : undefined}
         aria-current={isActive ? "page" : undefined}

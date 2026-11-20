@@ -57,7 +57,7 @@
 </script>
 
 <!-- Tag shortcuts. Desktop: quiet links at the end of the scope line. Phone: behind a disclosure. -->
-<div data-browse-tags class="flex-1 min-w-0 basis-full sm:basis-40 sm:border-l sm:border-line sm:pl-3">
+<div data-browse-tags class="flex-1 min-w-0 basis-full sm:basis-40">
   <div class="flex items-center gap-2 min-h-11 sm:hidden text-xs text-muted">
     <button
       bind:this={disclosure}
@@ -67,6 +67,7 @@
       aria-controls="browse-tags"
       onclick={() => (expanded = !expanded)}>Browse tags</button
     >
+    <span>Replaces current query</span>
   </div>
   <span id="tag-switch-hint" class="sr-only">Replaces current query</span>
   <div class="tag-options relative min-w-0" class:expanded>
