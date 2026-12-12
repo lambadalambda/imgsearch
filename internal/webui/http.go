@@ -62,6 +62,7 @@ func NewHandler(dataDir string) http.Handler {
 	mediaMux := http.NewServeMux()
 	mediaMux.Handle("/images/", http.StripPrefix("/images/", mediaFileServer(imagesRoot, nil)))
 	mediaMux.Handle("/videos/", http.StripPrefix("/videos/", mediaFileServer(videosRoot, sniffStoredVideoContentType)))
+	mediaMux.Handle("GET /playback/{name}", playbackHandler(videosRoot, filepath.Join(dataDir, "playback-cache")))
 	// Register the bare subtree paths too so ServeMux does not answer them with
 	// a redirect to the directory URL.
 	mediaMux.Handle("/images", http.NotFoundHandler())

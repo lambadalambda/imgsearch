@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tryMP4 } from "../lib/playback";
   import { tick, untrack } from "svelte";
   import type { Pin } from "../lib/types";
   import {
@@ -408,7 +409,7 @@
           {#if pin.mediaType === "video"}
             <!-- User-uploaded media has no captions track; suppress the a11y nag -->
             <!-- svelte-ignore a11y_media_has_caption -->
-            <video src={pin.mediaUrl} controls autoplay playsinline preload="auto" poster={pin.thumbUrl} class="block min-w-0 min-h-0 w-full h-full object-contain"></video>
+            <video src={pin.mediaUrl} onerror={(event) => tryMP4(event.currentTarget as HTMLVideoElement)} controls autoplay playsinline preload="auto" poster={pin.thumbUrl} class="block min-w-0 min-h-0 w-full h-full object-contain"></video>
           {:else}
             <img src={pin.mediaUrl} alt={pin.title} class="block min-w-0 min-h-0 w-full h-full object-contain" />
           {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fallbackURL, tryMP4 } from "../lib/playback";
   import { untrack } from "svelte";
   import { closeFeed, feedSeed, includeNSFW, collectionPickerTarget, openCollectionPicker } from "../lib/stores";
   import {
@@ -550,7 +551,8 @@
   // have fired while it was still the next/previous slot).
   function refreshPlaybackState(): void {
     const el = activeVideo();
-    const matches = el?.getAttribute("src") === currentItem?.mediaUrl;
+    const src = el?.getAttribute("src");
+    const matches = currentItem && (src === currentItem.mediaUrl || src === fallbackURL(currentItem.mediaUrl, 4));
     playbackError = !!currentItem?.videoId && rejectedVideoIDs.has(currentItem.videoId);
     if (matches && el?.error) playbackError = true;
     durationS = matches && el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
@@ -596,6 +598,15 @@
   function onError(slotIdx: 0 | 1 | 2): void {
     const idx = assigned[slotIdx];
     const item = queue[idx];
+    const el = videoEls[slotIdx];
+    if (el && tryMP4(el)) {
+      if (slotKindOf(slotIdx) === "current") {
+        playFailed = false;
+        playbackError = false;
+        void playCurrent();
+      }
+      return;
+    }
     if (item?.videoId !== undefined) rejectedVideoIDs.add(item.videoId);
     if (slotKindOf(slotIdx) === "current") playbackError = true;
     // Don't auto-advance — let the user decide. Future batches exclude this
@@ -875,8 +886,9 @@
               onloadedmetadata={() => onMetadata(slotIdx as 0 | 1 | 2)}
               ondurationchange={() => onMetadata(slotIdx as 0 | 1 | 2)}
               ontimeupdate={() => onTimeUpdate(slotIdx as 0 | 1 | 2)}
-              onplay={() => onPlay(slotIdx as 0 | 1 | 2)}
+              onplaying={() => onPlay(slotIdx as 0 | 1 | 2)}
               onpause={() => onPause(slotIdx as 0 | 1 | 2)}
+              onwaiting={() => onPause(slotIdx as 0 | 1 | 2)}
               onended={() => onEnded(slotIdx as 0 | 1 | 2)}
               onerror={() => onError(slotIdx as 0 | 1 | 2)}
             ></video>

@@ -3,6 +3,7 @@
 All notable changes to this project are tracked in this file.
 
 ## Unreleased
+- feat(playback): Details and Feed retry unsupported WebM videos as cached MP4 files. The server needs FFmpeg with libx264 and AAC.
 - fix(search): Blend, image search and Similar fill the page when many hits are frames of the same videos. The candidate window now widens like text search does; before, a blend could return 17 of 48 results.
 - security(api): refuse cross-site browser requests to `/api/*` and `/media/*` unless they carry a valid token, use the stored remote annotation API key only for the stored base URL (a different base URL needs its own key, also on save), and mint the UI cookie only on `/` with the startup key in its signature.
 - feat(api): make the API open by default and add API tokens in Settings → API access. With no startup key and no token, `/api/*` and `/media/*` need no credential; the first token (or `-api-key`) makes one necessary for clients that do not load the UI. Tokens are stored hashed and shown once. **Behavior change:** the built-in development key is gone, and a non-loopback bind without a key now starts with a warning where it refused to start.

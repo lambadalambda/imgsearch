@@ -53,3 +53,4 @@
 
 - [ ] [Keep Blend controls above the tag bar when scrolling](issues/keep-blend-controls-above-the-tag-bar.md)
 
+- [ ] [Automatic WebM playback fallback](issues/webm-playback.md)

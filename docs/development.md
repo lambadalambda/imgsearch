@@ -213,3 +213,7 @@ The default UI at `/` is the Atelier SPA (Svelte 5 + Tailwind 4, embedded from `
 - settings page for the annotation backend (native `e4b`/`26b` or an OpenAI-compatible server), actual remote-job parallelism via **Parallel annotations**, and "Re-annotate all"
 
 Atelier is the only supported shell; retired `/legacy` URLs return 404. Release and CUDA container builds require validated Atelier assets. Legacy-only bulk-delete UI, tags explorer and the live-connection panel are retired; retry-failures UX stays a separate follow-up. See [frontend architecture](frontend.md) for build gates and dispositions.
+
+### WebM playback
+
+Details and Feed retry a decode or unsupported format error at `/media/playback/<hash>.mp4`. The server only converts WebM. This avoids device detection and leaves original links unchanged. Install FFmpeg with libx264 and AAC on the server. The first request waits for conversion. One conversion runs at a time per server. The data directory's `playback-cache/` holds completed MP4 files until you clear it. Clear it when the server is stopped to recover space, including copies of deleted videos.
